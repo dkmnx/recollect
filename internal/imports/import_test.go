@@ -473,3 +473,53 @@ func TestStatusReadsLastManifest(t *testing.T) {
 		t.Fatalf("stored report mismatch: %+v vs %+v", stored, report)
 	}
 }
+
+// audit: fixed-name state files are mapped and applied, never listed as omitted.
+// regression: a root entry that addFixed also handles was reported as "unsupported top-level file".
+// gap: existing tests check mapping kinds and applied bytes but never assert omitted contents.
+// seam: tests call imports.Run on source and target directories built by memory.NewStore.
+func TestImportDoesNotOmitMappedFixedFiles(t *testing.T) {
+	source := buildSource(t)
+	if err := os.WriteFile(filepath.Join(source.ProjectDir, "unexpected.bin"), []byte("unsupported"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	project, user, target := targetDirs(t)
+
+	report := runImport(t, source, project, user, target, false)
+
+	mapped := map[string]string{}
+	for _, mapping := range report.Mappings {
+		mapped[filepath.Base(mapping.From)] = mapping.Kind
+	}
+	applied := map[string]bool{}
+	for _, path := range report.Applied {
+		applied[filepath.Base(path)] = true
+	}
+	for _, spec := range []struct{ name, kind string }{
+		{"capture.json", "capture"},
+		{"capture_attempt.json", "capture"},
+		{"chains.jsonl", "chain"},
+		{"journal.jsonl", "journal"},
+	} {
+		if mapped[spec.name] != spec.kind {
+			t.Errorf("%s mapping kind = %q, want %q", spec.name, mapped[spec.name], spec.kind)
+		}
+		if !applied[spec.name] {
+			t.Errorf("%s not applied", spec.name)
+		}
+		for _, omitted := range report.Omitted {
+			if strings.HasPrefix(omitted, spec.name+":") {
+				t.Errorf("%s reported omitted: %q", spec.name, omitted)
+			}
+		}
+	}
+	omitted := map[string]bool{}
+	for _, line := range report.Omitted {
+		omitted[strings.SplitN(line, ":", 2)[0]] = true
+	}
+	for _, name := range []string{"archive", "project.json", "unexpected.bin"} {
+		if !omitted[name] {
+			t.Errorf("genuine omission %s missing from %v", name, report.Omitted)
+		}
+	}
+}
