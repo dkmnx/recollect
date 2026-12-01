@@ -286,6 +286,22 @@ func buildPlan(sourceProject, sourceUser, targetProject, targetUser string) (cop
 		return plan, err
 	}
 
+	fixedFiles := []struct {
+		name string
+		kind string
+	}{
+		{"chains.jsonl", kindChain},
+		{"chains.prev.jsonl", kindChain},
+		{"capture.json", kindCapture},
+		{"capture_attempt.json", kindCapture},
+		{"journal.jsonl", kindJournal},
+		{"journal.prev.jsonl", kindJournal},
+	}
+	fixedNames := make(map[string]bool, len(fixedFiles))
+	for _, spec := range fixedFiles {
+		fixedNames[spec.name] = true
+	}
+
 	rootEntries, err := os.ReadDir(sourceProject)
 	if err != nil {
 		return plan, fmt.Errorf("read source project: %w", err)
@@ -315,7 +331,10 @@ func buildPlan(sourceProject, sourceUser, targetProject, targetUser string) (cop
 				return plan, err
 			}
 		default:
-			plan.omitted = append(plan.omitted, name+": unsupported top-level file")
+			// Fixed-name files are added by addFixed below.
+			if !fixedNames[name] {
+				plan.omitted = append(plan.omitted, name+": unsupported top-level file")
+			}
 		}
 	}
 
@@ -332,17 +351,7 @@ func buildPlan(sourceProject, sourceUser, targetProject, targetUser string) (cop
 		}
 	}
 
-	for _, spec := range []struct {
-		name string
-		kind string
-	}{
-		{"chains.jsonl", kindChain},
-		{"chains.prev.jsonl", kindChain},
-		{"capture.json", kindCapture},
-		{"capture_attempt.json", kindCapture},
-		{"journal.jsonl", kindJournal},
-		{"journal.prev.jsonl", kindJournal},
-	} {
+	for _, spec := range fixedFiles {
 		plan.addFixed(sourceProject, targetProject, spec.name, spec.kind)
 	}
 	plan.addFixed(sourceUser, targetUser, "user.md", kindUser)
