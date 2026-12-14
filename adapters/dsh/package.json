@@ -1,6 +1,6 @@
 {
   "name": "dsh-recollect",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Per-workspace Recollect memory for DeepSeek Harness. Adds a scoped memory tool and injects a memory snapshot for each agent's working directory.",
   "license": "MIT",
   "repository": {
