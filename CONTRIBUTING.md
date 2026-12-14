@@ -5,7 +5,7 @@ pass and the conventions the codebase follows.
 
 ## Requirements
 
-- Go 1.27.4, matching `go.mod`.
+- Go 1.27.5, matching `go.mod`.
 - A 64-bit C compiler for `go test -race`.
 - `staticcheck` and `govulncheck` for the analysis gate.
 - Bun 1.x only when you change the OpenCode adapter.

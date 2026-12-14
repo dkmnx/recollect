@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/dkmnx/recollect/actions/workflows/ci.yml"><img src="https://github.com/dkmnx/recollect/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="go.mod"><img src="https://img.shields.io/badge/go-1.27.4-00ADD8" alt="Go Version"></a>
+  <a href="go.mod"><img src="https://img.shields.io/badge/go-1.27.5-00ADD8" alt="Go Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <a href="https://github.com/dkmnx/recollect/releases"><img src="https://img.shields.io/github/v/release/dkmnx/recollect" alt="Latest release"></a>
 </p>
@@ -59,7 +59,7 @@ place of an HTTP endpoint. Both adapters talk to the local binary over stdio.
 
 ## Requirements
 
-Go 1.27.4 or later.
+Go 1.27.5 or later.
 
 ## Installation
 

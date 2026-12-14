@@ -1,7 +1,7 @@
 # Recollect context
 
 Recollect is a standalone Go memory engine. The canonical module path is
-`github.com/dkmnx/recollect`. Go 1.27.4,
+`github.com/dkmnx/recollect`. Go 1.27.5,
 `golang.org/x/sys` v0.49.0, `ncruces/go-sqlite3`, and
 `luist18/sqlite-vec-go` are the declared dependencies.
 
