@@ -5,7 +5,7 @@ All notable changes to `dsh-recollect` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v0.1.1] - 2026-12-14
 
 ### Fixed
 
@@ -31,3 +31,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   called with the revision just read.
 
 [v0.1.0]: https://github.com/dkmnx/recollect/compare/9ddfd25cb1f64ff34c071785c27100c5caa5ae71...dsh-recollect-v0.1.0
+[v0.1.1]: https://github.com/dkmnx/recollect/compare/dsh-recollect-v0.1.0...dsh-recollect-v0.1.1
