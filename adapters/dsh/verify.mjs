@@ -6,7 +6,7 @@
 // audit: seam - the engine child is driven over its real stdio JSON-RPC boundary; the toolDefinition export lets the verifier call the registered tool without a live DSH host.
 
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
@@ -55,10 +55,14 @@ check('engines.dsh admits the newest published DSH release', async () => {
   if (!versions.length) {
     let tags;
     try {
-      const npmCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-      const output = execFileSync(process.execPath, [npmCli, 'view', '@deepseek-ai/dsh', 'dist-tags', '--json'], {
-        encoding: 'utf8',
-      });
+      const binDir = dirname(process.execPath);
+      const npmCli = [
+        join(binDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+        join(binDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+      ].find((candidate) => existsSync(candidate));
+      const output = npmCli
+        ? execFileSync(process.execPath, [npmCli, 'view', '@deepseek-ai/dsh', 'dist-tags', '--json'], { encoding: 'utf8' })
+        : execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['view', '@deepseek-ai/dsh', 'dist-tags', '--json'], { encoding: 'utf8' });
       tags = JSON.parse(output);
     } catch (error) {
       throw new Error(`cannot resolve published DSH versions; set DSH_VERSIONS or check npm access (${error.message})`);
