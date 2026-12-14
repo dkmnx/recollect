@@ -28,7 +28,10 @@
     "CHANGELOG.md"
   ],
   "engines": {
-    "dsh": "^0.2.3-alpha.2"
+    "dsh": "^0.2.3-alpha.2 || ^0.3.0-alpha.1"
+  },
+  "devDependencies": {
+    "semver": "^7.7.2"
   },
   "publishConfig": {
     "access": "public"

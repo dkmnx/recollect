@@ -1,14 +1,14 @@
 // E2E verifier for the dsh-recollect per-workspace Host plugin.
 // Run with: node verify.mjs <adapter-directory>
 // audit: behavior - proves the shipped bundle delegates canonicalization, drives a real engine RPC round trip, and rejects invalid memory.execute arguments before they reach the engine.
-// audit: regression - a lost registration, a fixed binding, or a removed argument guard would change the asserted schema, project id, or error result.
+// audit: regression - a lost registration, a fixed binding, a removed argument guard, or a stale engines.dsh range that excludes the newest published DSH would change the asserted schema, project id, error result, or range verdict.
 // audit: coverage gap - live DSH activation is verified separately with cordis_inspect and a real scoped tool call.
 // audit: seam - the engine child is driven over its real stdio JSON-RPC boundary; the toolDefinition export lets the verifier call the registered tool without a live DSH host.
 
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -32,9 +32,57 @@ check('package manifest exposes a Host-only bundle', () => {
   if (p.exports['./locale/*.json'] !== './locale/*.json') throw new Error('locale export missing');
   if (p.exports['./icon'] !== './icon.svg') throw new Error('icon export missing');
   if (p.dsh?.bundle?.patch !== './cordis.patch.yml') throw new Error('bundle patch missing');
-  if (p.engines?.dsh !== '^0.2.3-alpha.2') throw new Error('engines.dsh mismatch');
+  if (typeof p.engines?.dsh !== 'string' || !p.engines.dsh) throw new Error('engines.dsh missing');
   for (const file of ['index.js', 'cordis.patch.yml', 'locale/en.json', 'icon.svg', 'LICENSE']) {
     if (!p.files.includes(file)) throw new Error(`${file} not in files`);
+  }
+});
+
+check('engines.dsh admits the newest published DSH release', async () => {
+  const range = JSON.parse(read('package.json')).engines?.dsh;
+  let semver;
+  try {
+    semver = await import('semver');
+  } catch {
+    throw new Error('semver package missing; run npm install in adapters/dsh');
+  }
+  const validRange = semver.validRange(range);
+  if (!validRange) throw new Error(`engines.dsh is not a valid range: ${range}`);
+  let versions = (process.env.DSH_VERSIONS || '')
+    .split(',')
+    .map((value) => semver.valid(value.trim()))
+    .filter(Boolean);
+  if (!versions.length) {
+    let tags;
+    try {
+      const binDir = dirname(process.execPath);
+      const npmCli = [
+        join(binDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+        join(binDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+      ].find((candidate) => existsSync(candidate));
+      const output = npmCli
+        ? execFileSync(process.execPath, [npmCli, 'view', '@deepseek-ai/dsh', 'dist-tags', '--json'], { encoding: 'utf8' })
+        : execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['view', '@deepseek-ai/dsh', 'dist-tags', '--json'], { encoding: 'utf8' });
+      tags = JSON.parse(output);
+    } catch (error) {
+      throw new Error(`cannot resolve published DSH versions; set DSH_VERSIONS or check npm access (${error.message})`);
+    }
+    versions = Object.values(tags).map((value) => semver.valid(value)).filter(Boolean);
+  }
+  if (!versions.length) throw new Error('no published DSH versions resolved');
+  const newest = versions.sort(semver.rcompare)[0];
+  if (!semver.satisfies(newest, validRange, { includePrerelease: true })) {
+    throw new Error(`engines.dsh "${range}" does not admit newest published DSH ${newest}; widen the range, bump the adapter patch version, and publish`);
+  }
+  if (semver.satisfies('999.0.0', validRange)) {
+    throw new Error(`engines.dsh "${range}" has no upper bound; keep a deliberate ceiling`);
+  }
+});
+
+check('README states the same engines.dsh range as the manifest', () => {
+  const range = JSON.parse(read('package.json')).engines?.dsh;
+  if (!read('README.md').includes(`\`${range}\``)) {
+    throw new Error('README requirement line does not match package.json engines.dsh');
   }
 });
 

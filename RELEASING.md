@@ -96,6 +96,11 @@ adapter README.
    npm publish --dry-run
    ```
 
+   The verifier also asserts `engines.dsh` admits the newest published DSH
+   across all npm dist-tags. A failure there means widen the range in
+   `package.json` and `README.md` before publishing. The weekly `dsh-compat`
+   workflow runs the same guard between releases.
+
 4. Commit the version and the changelog.
 5. Publish the package.
 
