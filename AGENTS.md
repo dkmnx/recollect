@@ -55,6 +55,11 @@ Recollect is a standalone Go memory engine. The canonical module path is
 - Private state lives in `.engine/`. It is not part of the fact format.
   Receipts replay for 30 days and tombstones block stale retries for 30 more.
 - Pages record source hashes. Do not rely on file mtimes alone for staleness.
+- `adapters/dsh` compatibility guard: `verify.mjs` asserts `engines.dsh`
+  admits the newest published DSH across all npm dist-tags, with a deliberate
+  upper bound. CI runs it per push and the weekly `dsh-compat` workflow runs
+  it on a schedule. A red run means widen the range in `package.json` and
+  `README.md`, bump the adapter patch version, and publish.
 
 ## README boundary
 

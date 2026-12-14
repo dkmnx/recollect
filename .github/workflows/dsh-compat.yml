@@ -1,0 +1,41 @@
+name: DSH compatibility
+
+on:
+  schedule:
+    # Weekly guard: a new DSH release that outruns engines.dsh turns this red.
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dsh-adapter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build and install recollect
+        env:
+          GOBIN: ${{ runner.temp }}/bin
+        run: go install ./cmd/recollect
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install DSH adapter verifier dependencies
+        working-directory: adapters/dsh
+        run: npm install --ignore-scripts --no-package-lock
+      - name: Run DSH adapter verifier
+        env:
+          RECOLLECT_BINARY: ${{ runner.temp }}/bin/recollect
+        run: node adapters/dsh/verify.mjs adapters/dsh

@@ -162,6 +162,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install DSH adapter verifier dependencies
+        working-directory: adapters/dsh
+        run: npm install --ignore-scripts --no-package-lock
       - name: Run DSH adapter verifier
         env:
           RECOLLECT_BINARY: ${{ runner.temp }}/bin/recollect

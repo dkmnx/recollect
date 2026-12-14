@@ -4,7 +4,7 @@ Per-workspace Recollect memory for DeepSeek Harness (DSH). The plugin gives each
 
 ## Requirements
 
-- DeepSeek Harness `^0.2.3-alpha.2`.
+- DeepSeek Harness `^0.2.3-alpha.2 || ^0.3.0-alpha.1`.
 - The `recollect` engine binary. The plugin uses `binaryPath` from its config, then `RECOLLECT_BINARY`, then the default install directory (`%LOCALAPPDATA%\Programs\recollect\recollect.exe` on Windows, `~/.local/bin/recollect` elsewhere), with PATH as a fallback.
 
 ## Install
