@@ -302,12 +302,96 @@ func TestRunRepairAllRepairsEveryStore(t *testing.T) {
 		t.Fatalf("exclusive flags exit = %d, want 2", code)
 	}
 
+	broken := filepath.Join(projects, "key-broken")
+	if err := os.MkdirAll(broken, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(broken, "project.json"), []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := runRepair([]string{"--all"}, &out, &errOut); code != 1 {
+		t.Fatalf("corrupt meta exit = %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "key-broken") {
+		t.Fatalf("corrupt meta stderr = %q", errOut.String())
+	}
+
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	out.Reset()
+	errOut.Reset()
 	if code := runRepair([]string{"--all"}, &out, &errOut); code != 0 {
 		t.Fatalf("empty exit = %d", code)
 	}
 	if !strings.Contains(out.String(), "no project stores under") {
 		t.Fatalf("empty output = %q", out.String())
+	}
+}
+
+func TestRunRepairAllReportsFailedStoresAndContinues(t *testing.T) {
+	local := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", local)
+	projects := filepath.Join(local, "recollect", "projects")
+	fact := "---\nname: old-fact\ndescription: old fact\ncapturedOn: 1970-01-01\nmetadata:\n  type: project\n  node_type: memory\n---\n\nbody\n"
+
+	// A store whose repair state cannot be created fails after the lock.
+	brokenDir := filepath.Join(projects, "key-a")
+	if err := os.MkdirAll(filepath.Join(brokenDir, ".engine"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brokenDir, "project.json"), []byte(fmt.Sprintf(`{"root":%q,"name":"a","slug":"a"}`, filepath.Join(t.TempDir(), "a"))), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brokenDir, "old-fact.md"), []byte(fact), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brokenDir, ".engine", "repair"), []byte("not a dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// A store with no recorded root is reported, not skipped.
+	rootlessDir := filepath.Join(projects, "key-c")
+	if err := os.MkdirAll(rootlessDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootlessDir, "project.json"), []byte(`{"root":""}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// A healthy store keeps the run going and is repaired.
+	healthyDir := filepath.Join(projects, "key-b")
+	if err := os.MkdirAll(healthyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	healthyRoot := filepath.Join(t.TempDir(), "b")
+	if err := os.WriteFile(filepath.Join(healthyDir, "project.json"), []byte(fmt.Sprintf(`{"root":%q,"name":"b","slug":"b"}`, healthyRoot)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	healthyFact := filepath.Join(healthyDir, "old-fact.md")
+	if err := os.WriteFile(healthyFact, []byte(fact), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut strings.Builder
+	if code := runRepair([]string{"--all", "--apply"}, &out, &errOut); code != 1 {
+		t.Fatalf("exit = %d, want 1 (stderr %q)", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), brokenDir) || !strings.Contains(errOut.String(), rootlessDir) {
+		t.Fatalf("stderr does not name both failures: %q", errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "2 project stores could not be repaired") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+	if !strings.Contains(out.String(), "repaired 1 facts in 1 project stores") {
+		t.Fatalf("stdout summary = %q", out.String())
+	}
+	raw, err := os.ReadFile(healthyFact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "1970-01-01") {
+		t.Fatalf("healthy store was not repaired: %q", raw)
 	}
 }

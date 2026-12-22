@@ -151,8 +151,17 @@ func (e *Engine) scopeDir(scope Scope) string {
 	return e.projectDir
 }
 
+// ProjectLockPath is the advisory lock file the engine holds for project
+// writes. Maintenance commands that write beside the engine take it too.
+func ProjectLockPath(projectDir string) string {
+	return filepath.Join(projectDir, ".engine", "locks", "project.lock")
+}
+
 func (e *Engine) lockPath(scope Scope) string {
 	scope = scopeOrProject(scope)
+	if scope == ScopeProject {
+		return ProjectLockPath(e.projectDir)
+	}
 	return filepath.Join(e.scopeDir(scope), ".engine", "locks", string(scope)+".lock")
 }
 

@@ -303,9 +303,12 @@ func TestFindProjectSplits(t *testing.T) {
 	record("key-b", rootA)
 	record("key-c", rootB)
 
-	splits, err := memory.FindProjectSplits(projects)
+	splits, unreadable, err := memory.FindProjectSplits(projects)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(unreadable) != 0 {
+		t.Fatalf("unreadable = %v", unreadable)
 	}
 	if len(splits) != 1 {
 		t.Fatalf("splits = %+v, want one group", splits)
@@ -322,11 +325,19 @@ func TestFindProjectSplitsIgnoresAHealthyStore(t *testing.T) {
 	base := t.TempDir()
 	projects := filepath.Join(base, "projects")
 	mustMkdir(t, projects)
-	if splits, err := memory.FindProjectSplits(projects); err != nil || len(splits) != 0 {
-		t.Fatalf("splits = %+v (%v), want none", splits, err)
+	if splits, unreadable, err := memory.FindProjectSplits(projects); err != nil || len(splits) != 0 || len(unreadable) != 0 {
+		t.Fatalf("splits = %+v, unreadable = %v (%v), want none", splits, unreadable, err)
 	}
-	if splits, err := memory.FindProjectSplits(filepath.Join(base, "absent")); err != nil || len(splits) != 0 {
-		t.Fatalf("absent dir = %+v (%v), want none", splits, err)
+	if splits, unreadable, err := memory.FindProjectSplits(filepath.Join(base, "absent")); err != nil || len(splits) != 0 || len(unreadable) != 0 {
+		t.Fatalf("absent dir = %+v, %v (%v), want none", splits, unreadable, err)
+	}
+	corrupt := filepath.Join(projects, "key-bad")
+	mustMkdir(t, corrupt)
+	if err := os.WriteFile(memory.ProjectMetaFile(corrupt), []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, unreadable, err := memory.FindProjectSplits(projects); err != nil || len(unreadable) != 1 {
+		t.Fatalf("unreadable = %v (%v), want the corrupt directory", unreadable, err)
 	}
 }
 

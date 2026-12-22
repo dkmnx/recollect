@@ -157,7 +157,12 @@ func projectRootKey(root string) string {
 // resolveRoot cleans a recorded root and follows symlinks when the path still
 // exists, so a directory reached two ways compares as one.
 func resolveRoot(root string) string {
-	root = filepath.Clean(strings.TrimRight(root, `\/`))
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return ""
+	}
+	// Clean strips trailing separators but keeps a filesystem root intact.
+	root = filepath.Clean(root)
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		return resolved
 	}
@@ -183,15 +188,18 @@ type ProjectSplit struct {
 }
 
 // FindProjectSplits scans a projects directory for store directories that
-// record the same root. A healthy store yields no group larger than one.
-func FindProjectSplits(projectsDir string) ([]ProjectSplit, error) {
+// record the same root. A healthy store yields no group larger than one. The
+// second result names directories whose project.json cannot be read, so a
+// caller can report a health problem instead of hiding it.
+func FindProjectSplits(projectsDir string) ([]ProjectSplit, []string, error) {
 	entries, err := os.ReadDir(projectsDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, Errorf(CodeIO, "read projects dir: %v", err)
+		return nil, nil, Errorf(CodeIO, "read projects dir: %v", err)
 	}
+	var unreadable []string
 	groups := map[string]*ProjectSplit{}
 	var keys []string
 	for _, entry := range entries {
@@ -200,7 +208,11 @@ func FindProjectSplits(projectsDir string) ([]ProjectSplit, error) {
 		}
 		dir := filepath.Join(projectsDir, entry.Name())
 		meta, ok, err := ReadProjectMetaFile(dir)
-		if err != nil || !ok || meta.Root == "" {
+		if err != nil {
+			unreadable = append(unreadable, dir)
+			continue
+		}
+		if !ok || meta.Root == "" {
 			continue
 		}
 		key := projectRootKey(meta.Root)
@@ -220,7 +232,7 @@ func FindProjectSplits(projectsDir string) ([]ProjectSplit, error) {
 		splits = append(splits, *group)
 	}
 	sort.Slice(splits, func(i, j int) bool { return splits[i].Root < splits[j].Root })
-	return splits, nil
+	return splits, unreadable, nil
 }
 
 // ReadProjectMetaFile returns the identity recorded in one project

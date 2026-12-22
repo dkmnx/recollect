@@ -27,6 +27,9 @@ type Options struct {
 	SearchBackend string
 	Embedder      EmbeddingProvider
 	ReadOnly      bool
+	// SkipMigration leaves a legacy tree untouched during construction, for
+	// maintenance commands that must not convert a store as a side effect.
+	SkipMigration bool
 }
 
 // Store owns every read and write of the memory files. Writers serialize on
@@ -74,7 +77,7 @@ func NewStore(opts Options) *Store {
 		searchBackend: opts.SearchBackend,
 		embedder:      opts.Embedder,
 	}
-	if !opts.ReadOnly {
+	if !opts.ReadOnly && !opts.SkipMigration {
 		if _, err := store.MigrateLegacyIfPresent(); err != nil {
 			store.migrateErr = err
 		}
@@ -252,7 +255,7 @@ func (s *Store) ensureProjectLocked() (bool, error) {
 		// A directory that records another root would file this root's
 		// facts under an identity its readers never open.
 		var recorded ProjectMeta
-		if json.Unmarshal(data, &recorded) == nil && recorded.Root != "" && !sameProjectRoot(recorded.Root, s.meta.Root) {
+		if json.Unmarshal(data, &recorded) == nil && recorded.Root != "" && s.meta.Root != "" && !sameProjectRoot(recorded.Root, s.meta.Root) {
 			return false, Errorf(CodeProjectIdentitySplit, "directory %s records project root %s, not %s; refusing to write", s.projectDir, recorded.Root, s.meta.Root)
 		}
 		return false, nil
