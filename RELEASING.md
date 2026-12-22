@@ -19,7 +19,11 @@ Replace these before you run a command.
 
 ## Before any release
 
-- Confirm `main` is green in CI.
+- Confirm `main` is green in CI. A job cancelled with zero steps because
+  GitHub failed to acquire a hosted runner (most often macOS) never ran; re-run
+  failed jobs with `gh run rerun <run-id> --failed --repo dkmnx/recollect`.
+- `main` is protected. Land changelog and version commits through a pull
+  request; direct pushes are rejected.
 - Install `git` and `gh`. The Go toolchain and analysis tools come from
   [CONTRIBUTING.md](CONTRIBUTING.md).
 - Run the checks in [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -30,22 +34,32 @@ Replace these before you run a command.
 
 ## Engine release
 
-1. Add a `## [vX.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md`.
-2. Commit the changelog.
-3. Push the commit, then create and push the tag.
+`main` is protected, so the changelog lands through a pull request and the tag
+is created only after the merge.
+
+1. Create a branch `release/vX.Y.Z` from an up-to-date `main`.
+2. Add a `## [vX.Y.Z] - YYYY-MM-DD` section and the compare link to
+   `CHANGELOG.md`.
+3. Commit and push the branch.
+4. Open a pull request into `main`, for example titled
+   `docs: add the vX.Y.Z changelog` with the `documentation` label.
+5. Wait for the pull request checks to pass, then merge it.
+6. Switch to `main`, pull the merge commit, then create and push the tag. Do
+   not tag before the merge.
 
    ```sh
-   git push origin main
+   git switch main
+   git pull --ff-only
    git tag -a vX.Y.Z -m "vX.Y.Z"
    git push origin vX.Y.Z
    ```
 
-4. Watch the `Release` workflow. It runs tests and the audit, then passes the
+7. Watch the `Release` workflow. It runs tests and the audit, then passes the
    matching changelog section to GoReleaser with `--release-notes`. The workflow
    is defined in [release.yml](.github/workflows/release.yml) and the archive
    list in [.goreleaser.yaml](.goreleaser.yaml). A missing changelog section
    fails before anything is published.
-5. Verify the run and the release.
+8. Verify the run and the release.
 
    ```sh
    gh run list --repo dkmnx/recollect --workflow release.yml --limit 1
@@ -53,14 +67,20 @@ Replace these before you run a command.
    ```
 
    Assets are `recollect_<version>_<os>_<arch>.tar.gz`, or `.zip` on Windows.
-6. Run one archive and the install script.
+9. Run one archive and the install script.
 
    ```sh
    sh scripts/install.sh --version vX.Y.Z --dir /tmp/recollect-check
    /tmp/recollect-check/recollect version
    ```
 
-7. Confirm the release badge shows the new tag.
+10. Confirm the release badge shows the new tag.
+11. Delete the release branch locally and on `origin`.
+
+    ```sh
+    git branch -d release/vX.Y.Z
+    git push origin --delete release/vX.Y.Z
+    ```
 
 ## Adapter release
 
@@ -101,17 +121,18 @@ adapter README.
    `package.json` and `README.md` before publishing. The weekly `dsh-compat`
    workflow runs the same guard between releases.
 
-4. Commit the version and the changelog.
+4. Create a branch from `main`, commit the version and the changelog, and push
+   the branch. Open a pull request into `main` and merge it once checks pass.
+   Then switch to `main` and pull (`git switch main && git pull --ff-only`).
 5. Publish the package.
 
    ```sh
    npm publish --access public
    ```
 
-6. Tag the published commit. Use the matching adapter tag prefix.
+6. Tag the published commit on `main`. Use the matching adapter tag prefix.
 
    ```sh
-   git push origin main
    # OpenCode:
    git tag -a opencode-recollect-vA.B.C -m "opencode-recollect vA.B.C"
    # DSH:
@@ -138,8 +159,12 @@ Create both tags on one commit only when you ship both. Use the engine tag from
 the engine section and the adapter tag from the adapter section. The numbers do
 not have to match.
 
+Land the changelog and version commits on `main` through pull requests, then tag
+`main` after they merge.
+
 ```sh
-git push origin main
+git switch main
+git pull --ff-only
 git tag -a vX.Y.Z -m "vX.Y.Z"
 git tag -a opencode-recollect-vA.B.C -m "opencode-recollect vA.B.C"
 git tag -a dsh-recollect-vA.B.C -m "dsh-recollect vA.B.C"
@@ -165,17 +190,21 @@ engine entry at an adapter tag.
 ## Tags and versions are immutable after publish
 
 If you push a wrong tag, cancel the `Release` run before deleting the tag.
-Deleting the tag does not stop a running workflow.
+`gh run cancel` only works while the run is still in progress. Deleting the tag
+does not stop a running workflow or remove a GitHub release the run created.
 
 ```sh
 gh run list --repo dkmnx/recollect --workflow release.yml --limit 1
 gh run cancel <run-id> --repo dkmnx/recollect
 git tag -d vX.Y.Z
 git push --delete origin vX.Y.Z
+gh release delete vX.Y.Z --repo dkmnx/recollect --yes
+gh release view vX.Y.Z --repo dkmnx/recollect
 ```
 
-The last command deletes a tag from the remote. It does not undo a release that
-GoReleaser already published. Fix a released version with a new patch release.
+If the run already finished, the last two commands delete the GitHub release it
+created and confirm it is gone. Deleting a GitHub release does not recall copies
+users already downloaded. Fix a released version with a new patch release.
 
 - After `npm publish`, do not reuse the version. Bump the patch and tag again.
 - Do not move a published tag.
