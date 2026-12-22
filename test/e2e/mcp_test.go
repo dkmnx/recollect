@@ -7,6 +7,7 @@ package e2e
 
 import (
 	"bufio"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,5 +137,70 @@ func TestMCPTwoProcessesAppend(t *testing.T) {
 	found := searchMCP(t, first, "fact")
 	if !strings.Contains(found, "First fact") || !strings.Contains(found, "Second fact") {
 		t.Fatalf("search after concurrent appends = %s", found)
+	}
+}
+
+func mcpToolText(t *testing.T, resp response) string {
+	t.Helper()
+	var result struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	}
+	if err := json.Unmarshal(ok(t, resp), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Content) == 0 {
+		t.Fatal("tool returned no content")
+	}
+	if result.IsError {
+		t.Fatalf("tool error: %s", result.Content[0].Text)
+	}
+	return result.Content[0].Text
+}
+
+func TestMCPInventoryStatusAndMove(t *testing.T) {
+	project, home := mcpDirs(t)
+	c := startMCP(t, project, home)
+	initializeMCP(t, c)
+	ok(t, c.call(t, "tools/call", map[string]any{
+		"name": "memory_save",
+		"arguments": map[string]any{
+			"name": "alpha", "description": "Alpha fact", "body": "alpha body",
+		},
+	}))
+
+	list := mcpToolText(t, c.call(t, "tools/call", map[string]any{
+		"name": "memory_list", "arguments": map[string]any{},
+	}))
+	if !strings.Contains(list, "Alpha fact") || !strings.Contains(list, `"truncated":false`) {
+		t.Fatalf("list = %s", list)
+	}
+
+	status := mcpToolText(t, c.call(t, "tools/call", map[string]any{
+		"name": "memory_status", "arguments": map[string]any{},
+	}))
+	if !strings.Contains(status, "pagesNeedRefresh") || !strings.Contains(status, `"facts":1`) {
+		t.Fatalf("status = %s", status)
+	}
+
+	var read struct {
+		Revision string `json:"revision"`
+	}
+	if err := json.Unmarshal([]byte(mcpToolText(t, c.call(t, "tools/call", map[string]any{
+		"name": "memory_read", "arguments": map[string]any{"name": "alpha"},
+	}))), &read); err != nil {
+		t.Fatal(err)
+	}
+
+	moved := mcpToolText(t, c.call(t, "tools/call", map[string]any{
+		"name": "memory_move",
+		"arguments": map[string]any{
+			"name": "alpha", "topic": "setup", "revision": read.Revision,
+		},
+	}))
+	if !strings.Contains(moved, "topics/setup") {
+		t.Fatalf("move = %s", moved)
 	}
 }

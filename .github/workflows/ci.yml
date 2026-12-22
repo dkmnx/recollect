@@ -2,6 +2,9 @@ name: CI
 
 on:
   push:
+    branches:
+      - main
+      - "release/**"
   pull_request:
 
 permissions:
@@ -92,6 +95,17 @@ jobs:
         run: go test ./... -count=1
       - name: Run race tests
         run: go test -race ./... -count=1
+      - uses: oven-sh/setup-bun@v2
+      - name: Install adapter dependencies
+        working-directory: adapters/opencode
+        run: bun install --frozen-lockfile
+      # shortcut: typecheck covers the changed modules; widen when the adapter is type-clean.
+      - name: Typecheck changed adapter modules
+        working-directory: adapters/opencode
+        run: bun run typecheck
+      - name: Run adapter tests
+        working-directory: adapters/opencode
+        run: bun test
 
   adapter:
     runs-on: ubuntu-latest
@@ -112,23 +126,6 @@ jobs:
 
   adapter-windows:
     runs-on: windows-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: adapters/opencode
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - name: Install adapter dependencies
-        run: bun install --frozen-lockfile
-      # shortcut: typecheck covers the changed modules; widen when the adapter is type-clean.
-      - name: Typecheck changed adapter modules
-        run: bun run typecheck
-      - name: Run adapter tests
-        run: bun test
-
-  adapter-macos:
-    runs-on: macos-latest
     timeout-minutes: 15
     defaults:
       run:

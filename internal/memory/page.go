@@ -95,7 +95,7 @@ func ParsePage(content string) Page {
 	meta, body, ok := splitFrontmatter(NormalizeNewlines(strings.TrimPrefix(content, "\ufeff")))
 	page := Page{Body: strings.Trim(body, "\n")}
 	if !ok {
-		page.Question = CollapseLine(firstNonEmptyLine(page.Body))
+		page.Question = CollapseLine(FirstNonEmptyLine(page.Body))
 		return page
 	}
 	page.Name = strings.TrimSpace(meta["name"])

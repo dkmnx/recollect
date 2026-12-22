@@ -46,35 +46,72 @@ Use the same command and arguments in any other MCP client. Run
 
 ## Tools
 
-- `memory_search`: `query` (required), `scene`, `limit`, and `target`. It is
-  read only.
-- `memory_read`: `name` for a project and `target`. It is read only.
+Read-only tools:
+
+- `memory_search`: `query` (required), `scene`, `limit`, and `target`. A
+  project hit carries its `channel`, `path`, and `scene`.
+- `memory_read`: `name` for a project and `target`. A project read returns the
+  fact metadata with its revision.
+- `memory_context`: no arguments.
+- `memory_list`: `kind` and `limit`. Lists fact names, descriptions, types,
+  scenes, links, and paths without a query.
+- `memory_status`: no arguments. Reports health, fact and digest counts,
+  pending jobs, conflicts, stale pages, and effective limits.
+- `memory_page`: `name`. Without a name it lists the page catalog with
+  presence and staleness. With a name it returns that page.
+- `memory_digest`: `sessionID`. Without it, lists the session digests. With
+  it, returns one summary.
+- `memory_links`: `name` (required). Returns the facts this fact links to and
+  the targets that resolve to nothing.
+
+Write tools:
+
 - `memory_save`: `description` for a project, `name`, `body`, and `reason` for
-  a user. It is not destructive and not idempotent.
+  a user. Optional `requestID`, `type`, `scene`, `links`, and `path`. It is not
+  destructive and not idempotent.
 - `memory_correct`: `name` for a project, `revision` (required),
   `description`, `body`, and `target`. It is destructive.
+- `memory_edit`: `name`, `oldString` (required), `newString`, `replaceAll`,
+  and `revision` (required). It replaces literal text in the fact body. It is
+  destructive.
+- `memory_move`: `name`, `topic` (required), and `revision` (required). It
+  moves the fact into `topics/<topic>/` and returns the name after any
+  collision suffix. It is destructive.
 - `memory_delete`: `name` for a project, `revision` (required), and `target`.
   It is destructive.
-- `memory_context`: no arguments. It is read only.
+
+Maintenance:
+
+- `memory_refresh`: `search`. Rebuilds the project index. With `search: true`
+  it also rebuilds the search index, which can contact the embedding endpoint
+  in hybrid mode. It is idempotent.
 
 `target` is `project` or `user`. The default is `project`.
 
 A project save needs `description`. A user save needs `reason`; `body` or
 `description` supplies the line it appends to `user.md`.
 
-`memory_correct` and `memory_delete` need the `revision` from a prior
-`memory_read`. A missing revision returns a tool error that asks for the read.
-A stale revision asks for a fresh read. A user correction replaces all of
-`user.md`, so a blank body is rejected.
+A save that repeats a `requestID` returns the recorded result and writes
+nothing. Reusing a `requestID` for different content fails.
 
-Results are JSON text in `content[0].text`. Results over 64 KiB are marked
-`[truncated]`. A tool failure sets `isError: true` and returns a path-free
-message.
+`memory_correct`, `memory_edit`, `memory_move`, and `memory_delete` need the
+`revision` from a prior read. A missing revision returns a tool error that asks
+for the read. A stale revision asks for a fresh read. A user correction
+replaces all of `user.md`, so a blank body is rejected.
+
+Results are JSON text in `content[0].text`. A list result is one object with
+the named list, a `truncated` flag, and an `omitted` count when the 64 KiB cap
+drops entries. An object result sets `truncated` and shortens its longest
+strings instead. A client therefore always receives parseable JSON.
+`memory_context` is the only plain-text result; it is marked `[truncated]` when
+cut. A tool failure sets `isError: true` and returns a path-free message.
 
 ## Resources
 
 - `recollect://context` returns the rendered memory section.
-- `recollect://status` returns JSON with the fact count and pending jobs.
+- `recollect://status` returns the same view as `memory_status`.
+- `recollect://fact/{name}` returns one fact as JSON.
+- `recollect://page/{name}` returns one page as JSON.
 
 ## Configuration
 
@@ -121,16 +158,24 @@ check a different user root. Secrets are shown as set or unset.
 
 ## Limits
 
-- Tool results are capped at 64 KiB.
+- Tool results are capped at 64 KiB. List results drop trailing entries and
+  report the count in `omitted` instead of breaking the JSON.
 - Roots are fixed after the first tool call.
 - A user correction replaces `user.md` and rejects a blank body.
-- Jobs and maintenance are not MCP tools. Use the engine protocol for those.
-  See [protocol.md](protocol.md).
+- Jobs are not MCP tools. Use the engine protocol for those. See
+  [protocol.md](protocol.md).
+- Index and search rebuilds are `memory_refresh`. A search rebuild in hybrid
+  mode can outlast a client deadline because the server sends no progress
+  notifications. It holds the project lock while it runs, so a concurrent
+  write from another process can return busy.
+- A write intent that conflicts with an external edit blocks the store until an
+  operator removes the pending file under `.engine/tx/`.
 
 ## Verify
 
 1. Start the client and check that `recollect` appears in its MCP server list.
 2. Call `memory_save` with a description and body.
-3. Call `memory_search` for a word in the saved fact.
-4. Call `memory_read` and confirm the revision and content.
-5. Call `memory_correct` with that revision, then `memory_read` again.
+3. Call `memory_list` and confirm the new fact is listed.
+4. Call `memory_search` for a word in the saved fact.
+5. Call `memory_read` and confirm the revision and content.
+6. Call `memory_correct` with that revision, then `memory_read` again.

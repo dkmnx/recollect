@@ -25,15 +25,16 @@ type txResult struct {
 }
 
 type txIntent struct {
-	ID      string   `json:"id"`
-	Scope   string   `json:"scope"`
-	Op      string   `json:"op"`
-	Name    string   `json:"name"`
-	Path    string   `json:"path"`
-	Before  string   `json:"before"`
-	After   string   `json:"after"`
-	Content string   `json:"content"`
-	Result  txResult `json:"result"`
+	ID       string   `json:"id"`
+	Scope    string   `json:"scope"`
+	Op       string   `json:"op"`
+	Name     string   `json:"name"`
+	Path     string   `json:"path"`
+	MoveFrom string   `json:"moveFrom,omitempty"`
+	Before   string   `json:"before"`
+	After    string   `json:"after"`
+	Content  string   `json:"content"`
+	Result   txResult `json:"result"`
 }
 
 func revisionOf(rel string, data []byte) string {
@@ -297,5 +298,115 @@ func TestRecoverFromFreshEngineKeepsAcknowledgedAppend(t *testing.T) {
 	}
 	if again != added {
 		t.Fatalf("retry after restart = %+v, want %+v", again, added)
+	}
+}
+
+func TestMoveRecoverySettlesAcrossBothPaths(t *testing.T) {
+	steps := []struct {
+		name         string
+		skipDest     bool
+		removeSource bool
+		writeReceipt bool
+		editSource   string
+		wantErr      error
+	}{
+		{name: "intent only", skipDest: true},
+		{name: "destination landed, source still present"},
+		{name: "destination landed, source removed", removeSource: true},
+		{name: "acknowledged before intent removal", removeSource: true, writeReceipt: true},
+		{name: "source edited externally", editSource: "external edit body", wantErr: engine.ErrConflict},
+	}
+	for _, step := range steps {
+		t.Run(step.name, func(t *testing.T) {
+			eng, store, projectDir, _ := newTestEngine(t)
+			added, err := eng.AppendFact(engine.AppendRequest{
+				RequestID: "move-anchor", Description: "anchor", Body: "anchor original body",
+			})
+			if err != nil {
+				t.Fatalf("append anchor: %v", err)
+			}
+			fact, err := store.ReadFact(added.Name)
+			if err != nil {
+				t.Fatalf("read anchor: %v", err)
+			}
+			sourceRel := filepath.ToSlash(filepath.Join(fact.Path, fact.FileName()))
+			source := filepath.Join(projectDir, filepath.FromSlash(sourceRel))
+			original, err := os.ReadFile(source)
+			if err != nil {
+				t.Fatalf("read anchor file: %v", err)
+			}
+
+			moved := memory.ParseFact(string(original))
+			if moved.Name == "" {
+				moved.Name = fact.Name
+			}
+			moved.Path = "topics/setup"
+			destRel := moved.RelPath()
+			content := memory.FormatFact(moved)
+			destination := filepath.Join(projectDir, filepath.FromSlash(destRel))
+			if !step.skipDest {
+				if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(destination, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if step.removeSource {
+				if err := os.Remove(source); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if step.editSource != "" {
+				edited := memory.FormatFact(memory.Fact{
+					Name: fact.Name, Description: fact.Description, Type: fact.Type,
+					CapturedOn: fact.CapturedOn, Body: step.editSource,
+				})
+				if err := os.WriteFile(source, []byte(edited), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			result := txResult{
+				RequestID: "move-step", Name: moved.Name,
+				Revision: revisionOf(destRel, []byte(content)),
+			}
+			writeJSON(t, filepath.Join(projectDir, ".engine", "tx", stateIDFor("move-step")+".intent.json"), txIntent{
+				ID: "move-step", Scope: "project", Op: "move",
+				Name: moved.Name, Path: destRel, MoveFrom: sourceRel,
+				Before: revisionOf(sourceRel, original), After: revisionOf(destRel, []byte(content)),
+				Content: content, Result: result,
+			})
+			if step.writeReceipt {
+				writeJSON(t, filepath.Join(projectDir, ".engine", "receipts", stateIDFor("move-step")+".json"), result)
+			}
+
+			err = eng.Recover()
+			if step.wantErr != nil {
+				if !errors.Is(err, step.wantErr) {
+					t.Fatalf("recover: got %v, want %v", err, step.wantErr)
+				}
+				if _, statErr := os.Stat(source); statErr != nil {
+					t.Fatalf("conflict recovery removed the source: %v", statErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("recover: %v", err)
+			}
+			if _, statErr := os.Stat(source); !os.IsNotExist(statErr) {
+				t.Fatalf("source still present at %s", source)
+			}
+			if _, statErr := os.Stat(filepath.Join(projectDir, ".engine", "tx", stateIDFor("move-step")+".intent.json")); !os.IsNotExist(statErr) {
+				t.Fatalf("intent file survived recovery: %v", statErr)
+			}
+			got, err := store.ReadFact(moved.Name)
+			if err != nil {
+				t.Fatalf("read moved fact: %v", err)
+			}
+			if got.Path != "topics/setup" || got.Body != "anchor original body" {
+				t.Fatalf("moved fact = %+v", got)
+			}
+		})
 	}
 }

@@ -52,6 +52,7 @@ const (
 	CodeFactNotFound           = internalmemory.CodeFactNotFound
 	CodeInvalidOperation       = internalmemory.CodeInvalidOperation
 	CodeInvalidReply           = internalmemory.CodeInvalidReply
+	CodeInvalidTopic           = internalmemory.CodeInvalidTopic
 	CodeIO                     = internalmemory.CodeIO
 	CodeMissingField           = internalmemory.CodeMissingField
 	CodeOldAmbiguous           = internalmemory.CodeOldAmbiguous
@@ -110,6 +111,7 @@ var (
 	FormatDigest             = internalmemory.FormatDigest
 	FormatFact               = internalmemory.FormatFact
 	FormatPage               = internalmemory.FormatPage
+	FirstNonEmptyLine        = internalmemory.FirstNonEmptyLine
 	HeadBytes                = internalmemory.HeadBytes
 	IndexFile                = internalmemory.IndexFile
 	JournalFile              = internalmemory.JournalFile

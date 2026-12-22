@@ -10,6 +10,7 @@ import (
 	"github.com/dkmnx/recollect/internal/oslock"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -27,12 +28,15 @@ const (
 	staleRetention   = 30 * 24 * time.Hour
 )
 
-// Receipts carry the committed result and the time it was written.
+// Receipts carry the committed result and the time it was written. Payload
+// fingerprints the request so a reused id with different content is refused
+// instead of replayed.
 type receiptRecord struct {
 	RequestID string `json:"requestID"`
 	Scope     string `json:"scope"`
 	Op        string `json:"op,omitempty"`
 	Key       string `json:"key"`
+	Payload   string `json:"payload,omitempty"`
 	Name      string `json:"name"`
 	Revision  string `json:"revision"`
 	Timestamp string `json:"timestamp,omitempty"`
@@ -46,16 +50,18 @@ type staleRecord struct {
 
 // An intent holds the sanitized bytes of one pending write plus the before and
 // after hashes recovery needs to tell an unapplied write from an external edit.
+// MoveFrom names the path a move leaves behind; Before hashes that path.
 type intentRecord struct {
-	ID      string        `json:"id"`
-	Scope   string        `json:"scope"`
-	Op      string        `json:"op"`
-	Name    string        `json:"name"`
-	Path    string        `json:"path"`
-	Before  string        `json:"before"`
-	After   string        `json:"after"`
-	Content string        `json:"content"`
-	Result  receiptRecord `json:"result"`
+	ID       string        `json:"id"`
+	Scope    string        `json:"scope"`
+	Op       string        `json:"op"`
+	Name     string        `json:"name"`
+	Path     string        `json:"path"`
+	MoveFrom string        `json:"moveFrom,omitempty"`
+	Before   string        `json:"before"`
+	After    string        `json:"after"`
+	Content  string        `json:"content"`
+	Result   receiptRecord `json:"result"`
 }
 
 func hashRevision(rel string, data []byte) Revision {
@@ -156,16 +162,28 @@ func (e *Engine) readReceipt(scope Scope, id string) (receiptRecord, bool, error
 	return receipt, true, nil
 }
 
-func (e *Engine) checkedReceipt(scope Scope, id, op, name string) (receiptRecord, bool, error) {
+func (e *Engine) checkedReceipt(scope Scope, id, op, key, payload string) (receiptRecord, bool, error) {
 	receipt, ok, err := e.readReceipt(scope, id)
 	if err != nil || !ok {
 		return receipt, ok, err
 	}
 	if receipt.Scope != string(scopeOrProject(scope)) ||
-		receipt.Op != op || receipt.Key != name {
-		return receiptRecord{}, false, fmt.Errorf("%w: request id %q reused for %s/%s", ErrConflict, id, op, name)
+		receipt.Op != op || receipt.Key != key {
+		return receiptRecord{}, false, fmt.Errorf("%w: request id %q reused for %s/%s", ErrConflict, id, op, key)
+	}
+	// Receipts written before payload fingerprints existed carry none; those
+	// still replay on the scope, op, and key check alone.
+	if receipt.Payload != "" && payload != "" && receipt.Payload != payload {
+		return receiptRecord{}, false, fmt.Errorf("%w: request id %q reused with different content", ErrRequestIDReused, id)
 	}
 	return receipt, true, nil
+}
+
+// payloadHash fingerprints one request so a receipt can refuse a reused id
+// whose content differs.
+func payloadHash(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:])
 }
 
 func (e *Engine) writeReceipt(scope Scope, receipt receiptRecord) error {
@@ -210,6 +228,12 @@ func (e *Engine) applyIntent(intent intentRecord) error {
 			return err
 		}
 	}
+	if intent.MoveFrom != "" && intent.MoveFrom != intent.Path {
+		source := filepath.Join(e.scopeDir(Scope(intent.Scope)), filepath.FromSlash(intent.MoveFrom))
+		if err := os.Remove(source); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("engine: remove %s: %w", source, err)
+		}
+	}
 	if intent.Scope == string(ScopeProject) {
 		if err := e.store.RegenerateIndex(); err != nil {
 			return fmt.Errorf("engine: regenerate index: %w", err)
@@ -224,6 +248,12 @@ func (e *Engine) recoverIntent(intent intentRecord, path string) error {
 			return err
 		}
 		return os.Remove(path)
+	}
+	if intent.MoveFrom != "" && intent.MoveFrom != intent.Path {
+		if err := e.applyMoveIntent(intent); err != nil {
+			return err
+		}
+		return e.finishIntent(intent, path)
 	}
 	data, exists, err := e.readTarget(Scope(intent.Scope), intent.Path)
 	if err != nil {
@@ -248,6 +278,37 @@ func (e *Engine) recoverIntent(intent intentRecord, path string) error {
 		// The file matches neither state: an external editor owns it now.
 		return fmt.Errorf("%w: %s", ErrConflict, intent.ID)
 	}
+	return e.finishIntent(intent, path)
+}
+
+// applyMoveIntent applies a move intent from the destination and source states.
+// A destination that already matches means the write landed and only the source
+// removal is left. A source that no longer matches Before means an external
+// editor owns it, so recovery must not delete it.
+func (e *Engine) applyMoveIntent(intent intentRecord) error {
+	destData, destExists, err := e.readTarget(Scope(intent.Scope), intent.Path)
+	if err != nil {
+		return err
+	}
+	sourceData, sourceExists, err := e.readTarget(Scope(intent.Scope), intent.MoveFrom)
+	if err != nil {
+		return err
+	}
+	destLanded := destExists && string(hashRevision(intent.Path, destData)) == intent.After
+	sourceIntact := sourceExists && string(hashRevision(intent.MoveFrom, sourceData)) == intent.Before
+	switch {
+	case destLanded && !sourceExists:
+		return e.applyIntent(intent)
+	case destLanded && sourceIntact:
+		return e.applyIntent(intent)
+	case !destExists && sourceIntact:
+		return e.applyIntent(intent)
+	default:
+		return fmt.Errorf("%w: %s", ErrConflict, intent.ID)
+	}
+}
+
+func (e *Engine) finishIntent(intent intentRecord, path string) error {
 	intent.Result.Scope = intent.Scope
 	if intent.Result.Key == "" {
 		intent.Result.Key = intent.Name

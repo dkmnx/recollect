@@ -135,7 +135,7 @@ func parseFactBytes(rel string, raw string, mod time.Time) Fact {
 		fact.Name = base
 	}
 	if fact.Description == "" {
-		fact.Description = CollapseLine(firstNonEmptyLine(fact.Body))
+		fact.Description = CollapseLine(FirstNonEmptyLine(fact.Body))
 	}
 	fact.Path = filepath.ToSlash(filepath.Dir(rel))
 	if fact.Path == "." {
@@ -372,6 +372,29 @@ func (s *Store) EditFact(name, oldString, newString string, replaceAll bool) (Fa
 	return updated, replacements, nil
 }
 
+// PlanMoveFact returns the fact as a move into topic would leave it, without
+// writing. Naming stays here so the engine and the store share one rule.
+func (s *Store) PlanMoveFact(fact Fact, topic string) (Fact, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.planMoveLocked(fact, topic)
+}
+
+func (s *Store) planMoveLocked(fact Fact, topic string) (Fact, error) {
+	if !ValidTopicName(topic) {
+		return Fact{}, &Error{Code: CodeInvalidTopic, Message: "invalid topic name: " + topic}
+	}
+	moved := fact
+	moved.relPath = ""
+	moved.Path = topicsDirName + "/" + topic
+	taken, err := s.topicFactNamesLocked(topic)
+	if err != nil {
+		return Fact{}, err
+	}
+	moved.Name = NextKey(taken, moved.Name)
+	return moved, nil
+}
+
 // MoveFactToTopic moves a fact file into topics/<topic>/ — the demote
 // operation. Moving into the fact's current topic is a no-op; a name
 // collision inside the target gets a numeric suffix. The moved fact is
@@ -389,17 +412,13 @@ func (s *Store) MoveFactToTopic(name, topic string) (Fact, error) {
 	if existing == nil {
 		return Fact{}, Errorf(CodeFactNotFound, "no fact named %q", name)
 	}
-	if existing.Path == "topics/"+topic {
+	if existing.Path == topicsDirName+"/"+topic {
 		return *existing, nil
 	}
-	moved := *existing
-	moved.relPath = ""
-	moved.Path = topicsDirName + "/" + topic
-	taken, err := s.topicFactNamesLocked(topic)
+	moved, err := s.planMoveLocked(*existing, topic)
 	if err != nil {
 		return Fact{}, err
 	}
-	moved.Name = NextKey(taken, moved.Name)
 	if err := s.writeFactLocked(moved); err != nil {
 		return Fact{}, err
 	}
@@ -627,8 +646,8 @@ func ValidateFactName(name string) error {
 	return nil
 }
 
-// firstNonEmptyLine returns the first non-empty line.
-func firstNonEmptyLine(text string) string {
+// FirstNonEmptyLine returns the first non-empty line.
+func FirstNonEmptyLine(text string) string {
 	for _, line := range strings.Split(text, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			return line

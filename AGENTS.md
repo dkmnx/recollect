@@ -26,6 +26,8 @@ Recollect is a standalone Go memory engine. The canonical module path is
 - Run `go test ./...` and `go vet ./...` from the repository root.
 - Race checks need a 64-bit C compiler. On Windows, add the compiler's `bin`
   directory to `PATH` and set `CGO_ENABLED=1` before `go test -race ./...`.
+  Any gcc-compatible driver works. A failure at `runtime/cgo` or at the final
+  link means the toolchain is incomplete, not that the tests failed.
 - Run `go run ./tools/checktestaudit` before any change with tests.
 - Follow `RELEASING.md` for engine and adapter releases. On a version bump,
   update concrete version references, but leave the `@latest` and `vX.Y.Z`

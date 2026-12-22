@@ -50,7 +50,7 @@ func (s *Store) listPagesLocked() ([]Page, error) {
 			page.Name = base
 		}
 		if page.Question == "" {
-			page.Question = CollapseLine(firstNonEmptyLine(page.Body))
+			page.Question = CollapseLine(FirstNonEmptyLine(page.Body))
 		}
 		if info, err := os.Lstat(path); err == nil {
 			page.ModTime = info.ModTime()
