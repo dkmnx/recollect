@@ -240,15 +240,6 @@ func (s *server) jobsComplete(req Request) error {
 	return s.reply(req.ID, map[string]any{"id": p.JobID, "applied": true}, nil)
 }
 
-type statusLimits struct {
-	ProjectSoftBytes int `json:"projectSoftBytes"`
-	UserInjectBytes  int `json:"userInjectBytes"`
-	PagesInjectBytes int `json:"pagesInjectBytes"`
-	MaxSearchResults int `json:"maxSearchResults"`
-	MaxDigests       int `json:"maxDigests"`
-	DigestTTLDays    int `json:"digestTTLDays"`
-}
-
 type statusResult struct {
 	Health           string         `json:"health"`
 	Pending          int            `json:"pending"`
@@ -260,61 +251,23 @@ type statusResult struct {
 	UserBytes        int            `json:"userBytes"`
 	Digests          int            `json:"digests"`
 	PagesNeedRefresh []string       `json:"pagesNeedRefresh"`
-	Limits           statusLimits   `json:"limits"`
+	Limits           LimitsView     `json:"limits"`
 	LastErrorCode    string         `json:"lastErrorCode,omitempty"`
 }
 
 func (s *server) statusGet(req Request) error {
-	health := "ok"
-	facts, err := s.deps.Store.ListFacts()
+	snapshot, err := CollectStatus(s.deps)
 	if err != nil {
 		return s.reply(req.ID, nil, storageFailure(err))
 	}
-	user, err := s.deps.Store.ReadUser()
-	if err != nil {
-		return s.reply(req.ID, nil, storageFailure(err))
-	}
-	digests, err := s.deps.Store.ListDigests()
-	if err != nil {
-		return s.reply(req.ID, nil, storageFailure(err))
-	}
-	stalePages, err := s.deps.Store.StalePages()
-	if err != nil {
-		return s.reply(req.ID, nil, storageFailure(err))
-	}
-	all, err := s.deps.Jobs.Status()
-	if err != nil {
-		return s.reply(req.ID, nil, storageFailure(err))
-	}
-	states := map[string]int{
-		string(jobs.StatePending): 0, string(jobs.StateLeased): 0,
-		string(jobs.StateApplied): 0, string(jobs.StateRetryWait): 0,
-		string(jobs.StateConflict): 0, string(jobs.StateCancelled): 0,
-	}
-	privacyBlocked := 0
-	for _, job := range all {
-		states[string(job.State)]++
-		if job.State == jobs.StateConflict && job.Error == jobs.PrivacyPolicyRequired {
-			privacyBlocked++
-		}
-	}
-	limits := s.deps.Store.Limits()
-	out := statusResult{
-		Health:          health,
-		Pending:         states[string(jobs.StatePending)] + states[string(jobs.StateRetryWait)],
-		Conflicts:       states[string(jobs.StateConflict)],
-		GenerationState: s.generationState,
-		JobStates:       states, PrivacyBlocked: privacyBlocked,
-		Facts: len(facts), UserBytes: len(user), Digests: len(digests),
-		PagesNeedRefresh: stalePages,
-		Limits: statusLimits{
-			ProjectSoftBytes: limits.ProjectSoftBytes, UserInjectBytes: limits.UserInjectBytes,
-			PagesInjectBytes: limits.PagesInjectBytes, MaxSearchResults: limits.MaxSearchResults,
-			MaxDigests: limits.MaxDigests, DigestTTLDays: limits.DigestTTLDays,
-		},
+	return s.reply(req.ID, statusResult{
+		Health: "ok", Pending: snapshot.Pending, Conflicts: snapshot.Conflicts,
+		GenerationState: s.generationState, JobStates: snapshot.JobStates,
+		PrivacyBlocked: snapshot.PrivacyBlocked, Facts: snapshot.Facts,
+		UserBytes: snapshot.UserBytes, Digests: snapshot.Digests,
+		PagesNeedRefresh: snapshot.PagesNeedRefresh, Limits: snapshot.Limits,
 		LastErrorCode: s.lastErrorCode,
-	}
-	return s.reply(req.ID, out, nil)
+	}, nil)
 }
 
 // jobCounts reports pending work and parked conflicts. A read failure is
