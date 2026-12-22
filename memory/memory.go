@@ -25,15 +25,16 @@ type (
 	ProjectMeta     = internalmemory.ProjectMeta
 	Store           = internalmemory.Store
 
-	CaptureResult   = internalmemory.CaptureResult
-	DigestRetention = internalmemory.DigestRetention
-	JournalEntry    = internalmemory.JournalEntry
-	LinksField      = internalmemory.LinksField
-	ManifestEntry   = internalmemory.ManifestEntry
-	MigrateResult   = internalmemory.MigrateResult
-	PageDraft       = internalmemory.PageDraft
-	PageDraftResult = internalmemory.PageDraftResult
-	PageSpec        = internalmemory.PageSpec
+	CaptureResult     = internalmemory.CaptureResult
+	DigestRetention   = internalmemory.DigestRetention
+	JournalEntry      = internalmemory.JournalEntry
+	LinksField        = internalmemory.LinksField
+	ManifestEntry     = internalmemory.ManifestEntry
+	ObservationRepair = internalmemory.ObservationRepair
+	MigrateResult     = internalmemory.MigrateResult
+	PageDraft         = internalmemory.PageDraft
+	PageDraftResult   = internalmemory.PageDraftResult
+	PageSpec          = internalmemory.PageSpec
 
 	ScoredFactForTest = internalmemory.ScoredFactForTest
 )
@@ -149,6 +150,7 @@ var (
 	ParseFact           = internalmemory.ParseFact
 	ParsePage           = internalmemory.ParsePage
 	ProjectMetaFile     = internalmemory.ProjectMetaFile
+	ReadProjectMetaFile = internalmemory.ReadProjectMetaFile
 	RenderIndex         = internalmemory.RenderIndex
 	RenderManifest      = internalmemory.RenderManifest
 	RetainDigests       = internalmemory.RetainDigests

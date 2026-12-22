@@ -8,7 +8,7 @@ package memory_test
 // audit: coverage gap no test created two directories claiming one root, and
 // none checked a fact write against a refused directory.
 // audit: seam none; tests drive DetectProjectRoot, ProjectKey, EnsureProject,
-// AppendFact and FindProjectSplits.
+// AppendFact, FindProjectSplits and ReadProjectMetaFile.
 
 import (
 	"fmt"
@@ -327,5 +327,20 @@ func TestFindProjectSplitsIgnoresAHealthyStore(t *testing.T) {
 	}
 	if splits, err := memory.FindProjectSplits(filepath.Join(base, "absent")); err != nil || len(splits) != 0 {
 		t.Fatalf("absent dir = %+v (%v), want none", splits, err)
+	}
+}
+
+func TestReadProjectMetaFile(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok, err := memory.ReadProjectMetaFile(dir); err != nil || ok {
+		t.Fatalf("absent meta = ok %v, err %v", ok, err)
+	}
+	raw := fmt.Sprintf("{\"root\":%q,\"name\":\"p\",\"slug\":\"p\"}", dir)
+	if err := os.WriteFile(memory.ProjectMetaFile(dir), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meta, ok, err := memory.ReadProjectMetaFile(dir)
+	if err != nil || !ok || meta.Root != dir {
+		t.Fatalf("meta = %+v, ok %v, err %v", meta, ok, err)
 	}
 }

@@ -199,12 +199,8 @@ func FindProjectSplits(projectsDir string) ([]ProjectSplit, error) {
 			continue
 		}
 		dir := filepath.Join(projectsDir, entry.Name())
-		data, err := os.ReadFile(ProjectMetaFile(dir))
-		if err != nil {
-			continue
-		}
-		var meta ProjectMeta
-		if json.Unmarshal(data, &meta) != nil || meta.Root == "" {
+		meta, ok, err := ReadProjectMetaFile(dir)
+		if err != nil || !ok || meta.Root == "" {
 			continue
 		}
 		key := projectRootKey(meta.Root)
@@ -225,4 +221,21 @@ func FindProjectSplits(projectsDir string) ([]ProjectSplit, error) {
 	}
 	sort.Slice(splits, func(i, j int) bool { return splits[i].Root < splits[j].Root })
 	return splits, nil
+}
+
+// ReadProjectMetaFile returns the identity recorded in one project
+// directory. exists is false when the directory was never written to.
+func ReadProjectMetaFile(projectDir string) (ProjectMeta, bool, error) {
+	data, err := os.ReadFile(ProjectMetaFile(projectDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return ProjectMeta{}, false, nil
+	}
+	if err != nil {
+		return ProjectMeta{}, false, Errorf(CodeIO, "read project.json: %v", err)
+	}
+	var meta ProjectMeta
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return ProjectMeta{}, false, Errorf(CodeIO, "parse project.json: %v", err)
+	}
+	return meta, true, nil
 }

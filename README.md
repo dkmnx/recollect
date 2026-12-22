@@ -141,8 +141,9 @@ Context Protocol over stdio.
 
 `recollect repair` lists the facts whose captured-on date came from an unset
 host clock and re-dates them from the journal, or from the file time when the
-journal has no entry. It writes nothing until you pass `--apply`, and it copies
-each original under the project archive. `recollect doctor` also reports any
+journal has no entry. Add `--all` to walk every project store under the user
+dir. It writes nothing until you pass `--apply`, and it copies each original
+under the project archive. `recollect doctor` also reports any
 project root that has more than one store directory.
 
 ## Usage

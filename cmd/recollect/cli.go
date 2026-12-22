@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"time"
 
@@ -161,51 +162,148 @@ func writeOpenCodeConfig(dir, exePath, adapterDir, userDir string) (string, erro
 	return path, os.WriteFile(path, append(raw, '\n'), 0o600)
 }
 
+// repairTarget is one store the repair command inspects.
+type repairTarget struct {
+	ProjectDir string
+	Meta       memory.ProjectMeta
+}
+
+// repairTargets resolves either one project from root or every written
+// project store under the user dir.
+func repairTargets(all bool, root, userDir string) ([]repairTarget, string, error) {
+	if !all {
+		resolved, err := bindings.Resolve(root, userDir)
+		if err != nil {
+			return nil, "", err
+		}
+		return []repairTarget{{
+			ProjectDir: resolved.ProjectDir,
+			Meta:       memory.ProjectMetaFor(resolved.ProjectRoot),
+		}}, resolved.UserDir, nil
+	}
+	dir := strings.TrimSpace(userDir)
+	if dir == "" {
+		dir = defaultUserDir()
+	}
+	projects := filepath.Join(dir, "projects")
+	entries, err := os.ReadDir(projects)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, dir, nil
+	}
+	if err != nil {
+		return nil, dir, err
+	}
+	var targets []repairTarget
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		projectDir := filepath.Join(projects, entry.Name())
+		meta, ok, err := memory.ReadProjectMetaFile(projectDir)
+		if err != nil || !ok {
+			continue
+		}
+		targets = append(targets, repairTarget{ProjectDir: projectDir, Meta: meta})
+	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i].ProjectDir < targets[j].ProjectDir })
+	return targets, dir, nil
+}
+
+// repairStore plans one store and applies the plan when asked.
+func repairStore(target repairTarget, userDir string, apply bool) ([]memory.ObservationRepair, int, error) {
+	store := memory.NewStore(memory.Options{
+		ProjectDir: target.ProjectDir,
+		UserDir:    userDir,
+		Meta:       target.Meta,
+	})
+	plan, err := store.PlanObservationRepairs()
+	if err != nil || !apply || len(plan) == 0 {
+		return plan, 0, err
+	}
+	applied, err := store.ApplyObservationRepairs(plan)
+	return plan, applied, err
+}
+
 func runRepair(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("repair", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	root := fs.String("root", "", "project directory to repair (default: current directory)")
 	userDir := fs.String("user-dir", "", "user dir holding projects (default: host default)")
 	apply := fs.Bool("apply", false, "write the repairs; without it the plan is only listed")
+	all := fs.Bool("all", false, "repair every project store under the user dir")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: recollect repair [--root DIR] [--user-dir DIR] [--apply]")
+	if fs.NArg() != 0 || (*all && strings.TrimSpace(*root) != "") {
+		fmt.Fprintln(stderr, "usage: recollect repair [--root DIR | --all] [--user-dir DIR] [--apply]")
 		return 2
 	}
-	resolved, err := bindings.Resolve(*root, *userDir)
+	targets, resolvedUserDir, err := repairTargets(*all, *root, *userDir)
 	if err != nil {
 		fmt.Fprintln(stderr, "recollect:", err)
 		return 1
 	}
-	store := memory.NewStore(memory.Options{
-		ProjectDir: resolved.ProjectDir,
-		UserDir:    resolved.UserDir,
-		Meta:       memory.ProjectMetaFor(resolved.ProjectRoot),
-	})
-	plan, err := store.PlanObservationRepairs()
-	if err != nil {
-		fmt.Fprintln(stderr, "recollect:", err)
+	if *all {
+		if len(targets) == 0 {
+			fmt.Fprintf(stdout, "no project stores under %s\n", filepath.Join(resolvedUserDir, "projects"))
+			return 0
+		}
+		fmt.Fprintf(stdout, "project stores under %s\n", filepath.Join(resolvedUserDir, "projects"))
+	}
+
+	planned, applied, repairedStores, failures := 0, 0, 0, 0
+	for _, target := range targets {
+		plan, appliedCount, err := repairStore(target, resolvedUserDir, *apply)
+		if err != nil {
+			fmt.Fprintf(stderr, "recollect: %s: %v\n", target.ProjectDir, err)
+			failures++
+			continue
+		}
+		if len(plan) == 0 {
+			if *all {
+				fmt.Fprintf(stdout, "%s: no facts need a captured-on repair\n", target.Meta.Root)
+			}
+			continue
+		}
+		planned += len(plan)
+		applied += appliedCount
+		repairedStores++
+		if *all {
+			fmt.Fprintf(stdout, "\n%s\n", target.Meta.Root)
+		}
+		for _, repair := range plan {
+			prefix := ""
+			if *all {
+				prefix = "  "
+			}
+			fmt.Fprintf(stdout, "%s%s: %s -> %s (%s)\n", prefix, repair.Key, repair.Old, repair.New, repair.Source)
+		}
+		if *all {
+			if *apply {
+				fmt.Fprintf(stdout, "  repaired %d of %d planned facts\n", appliedCount, len(plan))
+			} else {
+				fmt.Fprintf(stdout, "  %d facts would change\n", len(plan))
+			}
+		}
+	}
+	if !*all {
+		switch {
+		case planned == 0 && failures == 0:
+			fmt.Fprintln(stdout, "no facts need a captured-on repair")
+		case !*apply:
+			fmt.Fprintf(stdout, "%d facts would change; pass --apply to write them\n", planned)
+		default:
+			fmt.Fprintf(stdout, "repaired %d of %d planned facts; originals are under the project archive\n", applied, planned)
+		}
+	} else if !*apply {
+		fmt.Fprintf(stdout, "%d facts in %d project stores would change; pass --apply to write them\n", planned, repairedStores)
+	} else {
+		fmt.Fprintf(stdout, "repaired %d facts in %d project stores; originals are under the project archives\n", applied, repairedStores)
+	}
+	if failures > 0 {
+		fmt.Fprintf(stderr, "recollect: %d project stores could not be repaired\n", failures)
 		return 1
 	}
-	if len(plan) == 0 {
-		fmt.Fprintln(stdout, "no facts need a captured-on repair")
-		return 0
-	}
-	for _, repair := range plan {
-		fmt.Fprintf(stdout, "%s: %s -> %s (%s)\n", repair.Key, repair.Old, repair.New, repair.Source)
-	}
-	if !*apply {
-		fmt.Fprintf(stdout, "%d facts would change; pass --apply to write them\n", len(plan))
-		return 0
-	}
-	applied, err := store.ApplyObservationRepairs(plan)
-	if err != nil {
-		fmt.Fprintln(stderr, "recollect:", err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "repaired %d of %d planned facts; originals are under the project archive\n", applied, len(plan))
 	return 0
 }
 
@@ -475,6 +573,7 @@ Doctor flags:
 
 Repair flags:
   --root DIR           project directory (default: current directory)
+  --all                repair every project store under the user dir
   --user-dir DIR       user dir holding projects (default: host default)
   --apply              write the repairs; without it the plan is only listed
 

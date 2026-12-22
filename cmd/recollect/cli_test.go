@@ -233,3 +233,81 @@ func TestRunDoctorReportsSplitRoots(t *testing.T) {
 		t.Fatalf("doctor stderr = %q", errOut.String())
 	}
 }
+
+func TestRunRepairAllRepairsEveryStore(t *testing.T) {
+	local := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", local)
+	userDir := filepath.Join(local, "recollect")
+	projects := filepath.Join(userDir, "projects")
+	roots := []string{filepath.Join(t.TempDir(), "one"), filepath.Join(t.TempDir(), "two")}
+	fact := "---\nname: old-fact\ndescription: old fact\ncapturedOn: 1970-01-01\nmetadata:\n  type: project\n  node_type: memory\n---\n\nbody\n"
+	dirs := make([]string, 0, len(roots))
+	for i, root := range roots {
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(projects, fmt.Sprintf("key-%d", i))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		raw := fmt.Sprintf(`{"root":%q,"name":"p","slug":"p"}`, root)
+		if err := os.WriteFile(filepath.Join(dir, "project.json"), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "old-fact.md"), []byte(fact), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, dir)
+	}
+
+	var out, errOut strings.Builder
+	if code := runRepair([]string{"--all"}, &out, &errOut); code != 0 {
+		t.Fatalf("all dry run exit = %d, stderr = %q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "2 facts in 2 project stores would change") {
+		t.Fatalf("all dry run = %q", out.String())
+	}
+	for _, root := range roots {
+		if !strings.Contains(out.String(), root) {
+			t.Fatalf("output does not name %q: %q", root, out.String())
+		}
+	}
+	for _, dir := range dirs {
+		raw, err := os.ReadFile(filepath.Join(dir, "old-fact.md"))
+		if err != nil || !strings.Contains(string(raw), "1970-01-01") {
+			t.Fatalf("dry run changed %s: %q (%v)", dir, raw, err)
+		}
+	}
+
+	out.Reset()
+	if code := runRepair([]string{"--all", "--apply"}, &out, &errOut); code != 0 {
+		t.Fatalf("all apply exit = %d, stderr = %q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "repaired 2 facts in 2 project stores") {
+		t.Fatalf("all apply = %q", out.String())
+	}
+	for _, dir := range dirs {
+		raw, err := os.ReadFile(filepath.Join(dir, "old-fact.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "1970-01-01") {
+			t.Fatalf("fact still carries the epoch date: %q", raw)
+		}
+	}
+
+	out.Reset()
+	if code := runRepair([]string{"--all", "--root", roots[0]}, &out, &errOut); code != 2 {
+		t.Fatalf("exclusive flags exit = %d, want 2", code)
+	}
+
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	out.Reset()
+	if code := runRepair([]string{"--all"}, &out, &errOut); code != 0 {
+		t.Fatalf("empty exit = %d", code)
+	}
+	if !strings.Contains(out.String(), "no project stores under") {
+		t.Fatalf("empty output = %q", out.String())
+	}
+}

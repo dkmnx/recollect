@@ -222,18 +222,7 @@ func (s *Store) ClaimProject() error {
 // ReadProjectMeta returns the recorded project identity; exists is false
 // when the project has never been written to.
 func (s *Store) ReadProjectMeta() (ProjectMeta, bool, error) {
-	data, err := os.ReadFile(ProjectMetaFile(s.projectDir))
-	if errors.Is(err, os.ErrNotExist) {
-		return ProjectMeta{}, false, nil
-	}
-	if err != nil {
-		return ProjectMeta{}, false, Errorf(CodeIO, "read project.json: %v", err)
-	}
-	var meta ProjectMeta
-	if err := json.Unmarshal(data, &meta); err != nil {
-		return ProjectMeta{}, false, Errorf(CodeIO, "parse project.json: %v", err)
-	}
-	return meta, true, nil
+	return ReadProjectMetaFile(s.projectDir)
 }
 
 // snapshotMainLocked copies the current index file; no-op when today's
