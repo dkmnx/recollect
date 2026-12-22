@@ -5,6 +5,42 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.4.0] - 2026-12-23
+
+### Added
+
+- `recollect mcp` adds `memory_list`, `memory_status`, `memory_page`,
+  `memory_digest`, `memory_links`, `memory_edit`, `memory_move`, and
+  `memory_refresh`. A client can list facts without a query, read the page
+  catalog and pages, read session digests, follow links, edit literal text in
+  a body, move a fact into a topic, and rebuild the project or search index.
+- `recollect mcp` serves the `memory-guidance` and `capture-session` prompts,
+  and resource templates for `recollect://fact/{name}` and
+  `recollect://page/{name}`.
+- `memory_save` accepts an optional `requestID` for retry-safe writes, plus
+  optional `type`, `scene`, `links`, and `path` fact metadata. Repeating a
+  `requestID` returns the recorded result without writing again.
+- A move into a topic writes the destination before removing the source, and
+  recovery settles an interrupted move from either path.
+
+### Changed
+
+- MCP list results are one JSON object per call: the named list plus
+  `truncated` and `omitted`. `memory_search` returns `{"matches": [...]}`
+  instead of a bare array.
+- `memory_search` project hits include `channel`, `path`, and `scene`, and
+  `memory_read` returns fact metadata.
+- `recollect://status` returns the full status view from `memory_status`
+  instead of only the fact and pending counts.
+
+### Fixed
+
+- MCP results over 64 KiB no longer return cut JSON with a `[truncated]`
+  suffix. List results drop trailing entries and report `omitted`; object
+  results shorten strings and set `truncated`.
+- A reused `requestID` with different content is refused instead of replaying
+  the first recorded result.
+
 ## [v0.3.0] - 2026-12-22
 
 ### Added
@@ -127,3 +163,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.2.0]: https://github.com/dkmnx/recollect/compare/v0.1.2...v0.2.0
 [v0.2.1]: https://github.com/dkmnx/recollect/compare/v0.2.0...v0.2.1
 [v0.3.0]: https://github.com/dkmnx/recollect/compare/v0.2.1...v0.3.0
+[v0.4.0]: https://github.com/dkmnx/recollect/compare/v0.3.0...v0.4.0
