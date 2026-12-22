@@ -202,11 +202,19 @@ func TestRunRepairPlansThenApplies(t *testing.T) {
 	}
 }
 
+// setUserRoot points the host user dir at a fresh temp base and returns the
+// resolved memory root, so a test follows the platform's layout: LOCALAPPDATA
+// on Windows, HOME elsewhere.
+func setUserRoot(t *testing.T) string {
+	t.Helper()
+	base := t.TempDir()
+	t.Setenv("HOME", base)
+	t.Setenv("LOCALAPPDATA", base)
+	return defaultUserDir()
+}
+
 func TestRunDoctorReportsSplitRoots(t *testing.T) {
-	local := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("LOCALAPPDATA", local)
-	userDir := filepath.Join(local, "recollect")
+	userDir := setUserRoot(t)
 	root := filepath.Join(t.TempDir(), "workspace")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -235,10 +243,7 @@ func TestRunDoctorReportsSplitRoots(t *testing.T) {
 }
 
 func TestRunRepairAllRepairsEveryStore(t *testing.T) {
-	local := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("LOCALAPPDATA", local)
-	userDir := filepath.Join(local, "recollect")
+	userDir := setUserRoot(t)
 	projects := filepath.Join(userDir, "projects")
 	roots := []string{filepath.Join(t.TempDir(), "one"), filepath.Join(t.TempDir(), "two")}
 	fact := "---\nname: old-fact\ndescription: old fact\ncapturedOn: 1970-01-01\nmetadata:\n  type: project\n  node_type: memory\n---\n\nbody\n"
@@ -318,7 +323,7 @@ func TestRunRepairAllRepairsEveryStore(t *testing.T) {
 		t.Fatalf("corrupt meta stderr = %q", errOut.String())
 	}
 
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	setUserRoot(t)
 	out.Reset()
 	errOut.Reset()
 	if code := runRepair([]string{"--all"}, &out, &errOut); code != 0 {
@@ -330,10 +335,7 @@ func TestRunRepairAllRepairsEveryStore(t *testing.T) {
 }
 
 func TestRunRepairAllReportsFailedStoresAndContinues(t *testing.T) {
-	local := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("LOCALAPPDATA", local)
-	projects := filepath.Join(local, "recollect", "projects")
+	projects := filepath.Join(setUserRoot(t), "projects")
 	fact := "---\nname: old-fact\ndescription: old fact\ncapturedOn: 1970-01-01\nmetadata:\n  type: project\n  node_type: memory\n---\n\nbody\n"
 
 	// A store whose repair state cannot be created fails after the lock.

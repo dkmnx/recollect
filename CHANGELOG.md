@@ -5,6 +5,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.3.0] - 2026-12-22
+
+### Added
+
+- `recollect repair` lists facts whose `capturedOn` is not a real date and
+  re-dates them from the journal or the file time. `--all` walks every project
+  store and `--apply` writes the change; originals and an undo list stay under
+  `.engine/repair` in each project.
+- `recollect doctor` reports a project root that has more than one store
+  directory, and `project.json` files it cannot read, and exits non-zero when
+  it finds either.
+
+### Fixed
+
+- Facts and session digests captured while the host clock was unset no longer
+  record `1970-01-01`. A date before 2000 counts as unknown, the first record
+  with a real time dates the window, and a host timestamp keeps its own offset,
+  so the calendar date survives.
+- A project root can no longer be split across two store directories. A
+  directory that records a different root, or that duplicates a sibling's
+  root, is refused with `PROJECT_IDENTITY_SPLIT` before a fact lands; JSON-RPC
+  clients see `-32006` with `project_identity_split`.
+
 ## [v0.2.1] - 2026-12-01
 
 ### Fixed
@@ -103,3 +126,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.1.2]: https://github.com/dkmnx/recollect/compare/v0.1.1...v0.1.2
 [v0.2.0]: https://github.com/dkmnx/recollect/compare/v0.1.2...v0.2.0
 [v0.2.1]: https://github.com/dkmnx/recollect/compare/v0.2.0...v0.2.1
+[v0.3.0]: https://github.com/dkmnx/recollect/compare/v0.2.1...v0.3.0
