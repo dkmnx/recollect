@@ -17,6 +17,7 @@ var (
 	ErrRevisionConflict = errors.New("revision_conflict")
 	ErrBusy             = errors.New("busy")
 	ErrConflict         = errors.New("conflict")
+	ErrRequestIDReused  = errors.New("request_id_reused")
 	ErrNotFound         = errors.New("fact_not_found")
 	ErrReasonRequired   = errors.New("reason_required")
 	ErrStaleRequest     = errors.New("stale_request")
@@ -68,15 +69,43 @@ type AppendResult struct {
 	Revision  Revision `json:"revision"`
 }
 
+// EditRequest is a literal replacement inside a fact body. The engine applies
+// it under the same revision guard as a correction, so a stale read cannot
+// overwrite a newer edit.
+type EditRequest struct {
+	Old        string
+	New        string
+	ReplaceAll bool
+}
+
 // CorrectRequest replaces a fact body after a preceding read. For user scope,
-// Body is the full desired user memory because user.md is one record.
+// Body is the full desired user memory because user.md is one record. When
+// Edit is set, the body is edited in place instead of replaced.
 type CorrectRequest struct {
 	RequestID   string
 	Name        string
 	Expected    Revision
 	Description string
 	Body        string
+	Edit        *EditRequest
 	Scope       Scope
+}
+
+// MoveRequest moves one project fact into a topic after a preceding read.
+type MoveRequest struct {
+	RequestID string
+	Name      string
+	Topic     string
+	Expected  Revision
+}
+
+// MoveResult is the durable outcome of a move. Name is the name after any
+// collision suffix, so the caller can address the fact at its new path.
+type MoveResult struct {
+	RequestID string
+	Name      string
+	Revision  Revision
+	Path      string
 }
 
 // FactResult is the durable outcome of a correction.

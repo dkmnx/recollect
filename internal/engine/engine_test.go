@@ -365,3 +365,235 @@ func TestSessionCursorsUseSeparateFiles(t *testing.T) {
 		t.Fatalf("cursor files are not session specific: %q / %q", firstData, secondData)
 	}
 }
+
+func TestEditFactAppliesLiteralReplacementUnderRevisionGuard(t *testing.T) {
+	eng, store, _, _ := newTestEngine(t)
+	added, err := eng.AppendFact(engine.AppendRequest{
+		RequestID: "edit-add", Description: "editable", Body: "alpha beta alpha",
+	})
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+
+	_, err = eng.CorrectFact(engine.CorrectRequest{
+		RequestID: "edit-no-revision", Name: added.Name,
+		Edit: &engine.EditRequest{Old: "beta", New: "gamma"},
+	})
+	if !errors.Is(err, engine.ErrReadRequired) {
+		t.Fatalf("edit without a revision: got %v, want read_required", err)
+	}
+
+	if _, err := eng.CorrectFact(engine.CorrectRequest{
+		RequestID: "edit-ambiguous", Name: added.Name, Expected: added.Revision,
+		Edit: &engine.EditRequest{Old: "alpha", New: "x"},
+	}); memory.CodeOf(err) != memory.CodeOldAmbiguous {
+		t.Fatalf("ambiguous edit: got %v, want old_ambiguous", err)
+	}
+
+	if _, err := eng.CorrectFact(engine.CorrectRequest{
+		RequestID: "edit-missing", Name: added.Name, Expected: added.Revision,
+		Edit: &engine.EditRequest{Old: "absent", New: "x"},
+	}); memory.CodeOf(err) != memory.CodeOldNotFound {
+		t.Fatalf("missing match: got %v, want old_not_found", err)
+	}
+
+	edited, err := eng.CorrectFact(engine.CorrectRequest{
+		RequestID: "edit-one", Name: added.Name, Expected: added.Revision,
+		Edit: &engine.EditRequest{Old: "beta", New: "gamma"},
+	})
+	if err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	fact, err := store.ReadFact(edited.Name)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if fact.Body != "alpha gamma alpha" {
+		t.Fatalf("body = %q", fact.Body)
+	}
+
+	if _, err := eng.CorrectFact(engine.CorrectRequest{
+		RequestID: "edit-all", Name: added.Name, Expected: edited.Revision,
+		Edit: &engine.EditRequest{Old: "alpha", New: "delta", ReplaceAll: true},
+	}); err != nil {
+		t.Fatalf("replace all: %v", err)
+	}
+	fact, err = store.ReadFact(edited.Name)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if fact.Body != "delta gamma delta" {
+		t.Fatalf("body = %q", fact.Body)
+	}
+
+	if _, err := eng.CorrectFact(engine.CorrectRequest{
+		RequestID: "edit-stale", Name: added.Name, Expected: added.Revision,
+		Edit: &engine.EditRequest{Old: "gamma", New: "omega"},
+	}); !errors.Is(err, engine.ErrRevisionConflict) {
+		t.Fatalf("stale edit: got %v, want revision_conflict", err)
+	}
+}
+
+func TestMoveFactRequiresReadAndMovesFile(t *testing.T) {
+	eng, store, _, _ := newTestEngine(t)
+	added, err := eng.AppendFact(engine.AppendRequest{
+		RequestID: "move-add", Description: "movable", Body: "movable body",
+	})
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+
+	if _, err := eng.MoveFact(engine.MoveRequest{
+		RequestID: "move-no-revision", Name: added.Name, Topic: "setup",
+	}); !errors.Is(err, engine.ErrReadRequired) {
+		t.Fatalf("move without a revision: got %v, want read_required", err)
+	}
+	if _, err := eng.MoveFact(engine.MoveRequest{
+		RequestID: "move-bad-topic", Name: added.Name, Topic: "../escape", Expected: added.Revision,
+	}); memory.CodeOf(err) != memory.CodeInvalidTopic {
+		t.Fatalf("bad topic: got %v, want invalid_topic", err)
+	}
+
+	moved, err := eng.MoveFact(engine.MoveRequest{
+		RequestID: "move-one", Name: added.Name, Topic: "setup", Expected: added.Revision,
+	})
+	if err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if moved.Path != "topics/setup" {
+		t.Fatalf("path = %q", moved.Path)
+	}
+	fact, err := store.ReadFact(moved.Name)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if fact.Path != "topics/setup" || fact.Body != "movable body" {
+		t.Fatalf("fact = %+v", fact)
+	}
+
+	if _, err := eng.MoveFact(engine.MoveRequest{
+		RequestID: "move-stale", Name: moved.Name, Topic: "other", Expected: added.Revision,
+	}); !errors.Is(err, engine.ErrRevisionConflict) {
+		t.Fatalf("stale move: got %v, want revision_conflict", err)
+	}
+
+	replay, err := eng.MoveFact(engine.MoveRequest{
+		RequestID: "move-one", Name: added.Name, Topic: "setup", Expected: added.Revision,
+	})
+	if err != nil {
+		t.Fatalf("move replay: %v", err)
+	}
+	if replay.Revision != moved.Revision || replay.Path != "topics/setup" || replay.Name != moved.Name {
+		t.Fatalf("replay = %+v, moved = %+v", replay, moved)
+	}
+}
+
+func TestEditAndMoveKeepDerivedDescription(t *testing.T) {
+	eng, store, projectDir, _ := newTestEngine(t)
+	if err := os.MkdirAll(projectDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	guide := filepath.Join(projectDir, "guide.md")
+	if err := os.WriteFile(guide, []byte("guide body line\nsecond line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := eng.ReadRevision("guide")
+	if err != nil {
+		t.Fatalf("read revision: %v", err)
+	}
+	if _, err := eng.CorrectFact(engine.CorrectRequest{
+		RequestID: "bare-edit", Name: "guide", Expected: revision,
+		Edit: &engine.EditRequest{Old: "guide body line", New: "changed guide"},
+	}); err != nil {
+		t.Fatalf("edit bare fact: %v", err)
+	}
+	raw, err := os.ReadFile(guide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "description: guide body line") {
+		t.Fatalf("edit dropped the derived description:\n%s", raw)
+	}
+
+	notes := filepath.Join(projectDir, "notes.md")
+	if err := os.WriteFile(notes, []byte("notes body line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	notesRevision, err := eng.ReadRevision("notes")
+	if err != nil {
+		t.Fatalf("read notes revision: %v", err)
+	}
+	moved, err := eng.MoveFact(engine.MoveRequest{
+		RequestID: "bare-move", Name: "notes", Topic: "setup", Expected: notesRevision,
+	})
+	if err != nil {
+		t.Fatalf("move bare fact: %v", err)
+	}
+	movedRaw, err := os.ReadFile(filepath.Join(projectDir, "topics", "setup", moved.Name+".md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(movedRaw), "description: notes body line") {
+		t.Fatalf("move dropped the derived description:\n%s", movedRaw)
+	}
+	fact, err := store.ReadFact(moved.Name)
+	if err != nil {
+		t.Fatalf("read moved fact: %v", err)
+	}
+	if fact.Description != "notes body line" || fact.Path != "topics/setup" {
+		t.Fatalf("moved fact = %+v", fact)
+	}
+}
+
+func TestMoveFactSuffixesANameCollision(t *testing.T) {
+	eng, store, projectDir, _ := newTestEngine(t)
+	added, err := eng.AppendFact(engine.AppendRequest{
+		RequestID: "collide-root", Description: "root alpha", Body: "root body",
+	})
+	if err != nil {
+		t.Fatalf("append root: %v", err)
+	}
+	topicDir := filepath.Join(projectDir, "topics", "setup")
+	if err := os.MkdirAll(topicDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seeded := memory.FormatFact(memory.Fact{
+		Name: added.Name, Description: "topic alpha", Type: memory.FactTypeProject,
+		CapturedOn: "2026-01-01", Body: "topic body",
+	})
+	if err := os.WriteFile(filepath.Join(topicDir, added.Name+".md"), []byte(seeded), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := eng.ReadRevision(added.Name)
+	if err != nil {
+		t.Fatalf("read revision: %v", err)
+	}
+	moved, err := eng.MoveFact(engine.MoveRequest{
+		RequestID: "collide-move", Name: added.Name, Topic: "setup", Expected: revision,
+	})
+	if err != nil {
+		t.Fatalf("move into a taken name: %v", err)
+	}
+	want := added.Name + "-2"
+	if moved.Name != want || moved.Path != "topics/setup" {
+		t.Fatalf("move = %+v, want name %q in topics/setup", moved, want)
+	}
+	movedFact, err := store.ReadFact(want)
+	if err != nil {
+		t.Fatalf("read moved fact: %v", err)
+	}
+	if movedFact.Body != "root body" || movedFact.Path != "topics/setup" {
+		t.Fatalf("moved fact = %+v", movedFact)
+	}
+	kept, err := store.ReadFact(added.Name)
+	if err != nil {
+		t.Fatalf("read seeded fact: %v", err)
+	}
+	if kept.Body != "topic body" {
+		t.Fatalf("seeded fact was overwritten: %+v", kept)
+	}
+	if _, err := store.ReadFact(added.Name); err != nil {
+		t.Fatalf("collision dropped the original name: %v", err)
+	}
+}

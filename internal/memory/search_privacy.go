@@ -99,7 +99,7 @@ func filteredFact(rel string, raw string, mod time.Time, hash string) (searchFac
 		fact.Name = FactSlug(filterSearchText(base))
 	}
 	if fact.Description == "" {
-		fact.Description = CollapseLine(firstNonEmptyLine(fact.Body))
+		fact.Description = CollapseLine(FirstNonEmptyLine(fact.Body))
 	}
 	fact.Name = removeSecretsForSearch(fact.Name)
 	fact.Description = removeSecretsForSearch(fact.Description)
