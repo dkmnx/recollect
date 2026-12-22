@@ -3,9 +3,12 @@ package memory
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -138,15 +141,17 @@ func slugify(name string) string {
 }
 
 // sameProjectRoot reports whether two roots name one workspace on this host.
-// A cleaned path, a resolved symlink, and on case-insensitive filesystems a
-// case difference all still name one workspace.
-func sameProjectRoot(a, b string) bool {
-	a = resolveRoot(a)
-	b = resolveRoot(b)
+func sameProjectRoot(a, b string) bool { return projectRootKey(a) == projectRootKey(b) }
+
+// projectRootKey normalizes a root for identity comparisons. A cleaned path,
+// a resolved symlink, and on case-insensitive filesystems a case difference
+// all still name one workspace.
+func projectRootKey(root string) string {
+	key := resolveRoot(root)
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		return strings.EqualFold(a, b)
+		key = strings.ToLower(key)
 	}
-	return a == b
+	return key
 }
 
 // resolveRoot cleans a recorded root and follows symlinks when the path still
@@ -169,4 +174,55 @@ func hash8(root string) string {
 	}
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])[:8]
+}
+
+// ProjectSplit groups store directories that record one project root.
+type ProjectSplit struct {
+	Root string
+	Dirs []string
+}
+
+// FindProjectSplits scans a projects directory for store directories that
+// record the same root. A healthy store yields no group larger than one.
+func FindProjectSplits(projectsDir string) ([]ProjectSplit, error) {
+	entries, err := os.ReadDir(projectsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, Errorf(CodeIO, "read projects dir: %v", err)
+	}
+	groups := map[string]*ProjectSplit{}
+	var keys []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(projectsDir, entry.Name())
+		data, err := os.ReadFile(ProjectMetaFile(dir))
+		if err != nil {
+			continue
+		}
+		var meta ProjectMeta
+		if json.Unmarshal(data, &meta) != nil || meta.Root == "" {
+			continue
+		}
+		key := projectRootKey(meta.Root)
+		if groups[key] == nil {
+			groups[key] = &ProjectSplit{Root: meta.Root}
+			keys = append(keys, key)
+		}
+		groups[key].Dirs = append(groups[key].Dirs, dir)
+	}
+	var splits []ProjectSplit
+	for _, key := range keys {
+		group := groups[key]
+		if len(group.Dirs) < 2 {
+			continue
+		}
+		sort.Strings(group.Dirs)
+		splits = append(splits, *group)
+	}
+	sort.Slice(splits, func(i, j int) bool { return splits[i].Root < splits[j].Root })
+	return splits, nil
 }

@@ -161,6 +161,54 @@ func writeOpenCodeConfig(dir, exePath, adapterDir, userDir string) (string, erro
 	return path, os.WriteFile(path, append(raw, '\n'), 0o600)
 }
 
+func runRepair(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("repair", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	root := fs.String("root", "", "project directory to repair (default: current directory)")
+	userDir := fs.String("user-dir", "", "user dir holding projects (default: host default)")
+	apply := fs.Bool("apply", false, "write the repairs; without it the plan is only listed")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: recollect repair [--root DIR] [--user-dir DIR] [--apply]")
+		return 2
+	}
+	resolved, err := bindings.Resolve(*root, *userDir)
+	if err != nil {
+		fmt.Fprintln(stderr, "recollect:", err)
+		return 1
+	}
+	store := memory.NewStore(memory.Options{
+		ProjectDir: resolved.ProjectDir,
+		UserDir:    resolved.UserDir,
+		Meta:       memory.ProjectMetaFor(resolved.ProjectRoot),
+	})
+	plan, err := store.PlanObservationRepairs()
+	if err != nil {
+		fmt.Fprintln(stderr, "recollect:", err)
+		return 1
+	}
+	if len(plan) == 0 {
+		fmt.Fprintln(stdout, "no facts need a captured-on repair")
+		return 0
+	}
+	for _, repair := range plan {
+		fmt.Fprintf(stdout, "%s: %s -> %s (%s)\n", repair.Key, repair.Old, repair.New, repair.Source)
+	}
+	if !*apply {
+		fmt.Fprintf(stdout, "%d facts would change; pass --apply to write them\n", len(plan))
+		return 0
+	}
+	applied, err := store.ApplyObservationRepairs(plan)
+	if err != nil {
+		fmt.Fprintln(stderr, "recollect:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "repaired %d of %d planned facts; originals are under the project archive\n", applied, len(plan))
+	return 0
+}
+
 func runSetup(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "opencode" {
 		fmt.Fprintln(stderr, "usage: recollect setup opencode [--write] [--adapter DIR]")
@@ -389,6 +437,19 @@ func doctor(userDir string, out io.Writer) error {
 	for _, line := range cfg.Summary(os.Getenv) {
 		fmt.Fprintf(out, "  %s\n", line)
 	}
+	splits, err := memory.FindProjectSplits(filepath.Join(userDir, "projects"))
+	if err != nil {
+		return err
+	}
+	for _, split := range splits {
+		fmt.Fprintf(out, "split: %s\n", split.Root)
+		for _, dir := range split.Dirs {
+			fmt.Fprintf(out, "  %s\n", dir)
+		}
+	}
+	if len(splits) > 0 {
+		return fmt.Errorf("%d project roots have more than one store directory", len(splits))
+	}
 	return nil
 }
 
@@ -399,7 +460,8 @@ With no command, recollect serves the JSON-RPC engine on stdin and stdout.
 
 Commands:
   version              print the engine version
-  doctor               run an in-process engine probe
+  doctor               run an in-process engine probe and check for split roots
+  repair               re-date facts whose captured-on came from an unset clock
   resolve              print the canonical project and user roots
   mcp                  serve the Model Context Protocol on stdin and stdout
   setup opencode       print or write the OpenCode plugin entry
@@ -410,6 +472,11 @@ MCP flags:
 
 Doctor flags:
   --user-dir DIR       read config.json from DIR (default: host default)
+
+Repair flags:
+  --root DIR           project directory (default: current directory)
+  --user-dir DIR       user dir holding projects (default: host default)
+  --apply              write the repairs; without it the plan is only listed
 
 Resolve flags:
   --root DIR           project directory to resolve (default: current directory)

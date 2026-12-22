@@ -7,10 +7,11 @@ package memory_test
 // one workspace, splitting the store silently.
 // audit: coverage gap no test created two directories claiming one root, and
 // none checked a fact write against a refused directory.
-// audit: seam none; tests drive DetectProjectRoot, ProjectKey, EnsureProject
-// and AppendFact.
+// audit: seam none; tests drive DetectProjectRoot, ProjectKey, EnsureProject,
+// AppendFact and FindProjectSplits.
 
 import (
+	"fmt"
 	"github.com/dkmnx/recollect/internal/memory"
 	"os"
 	"path/filepath"
@@ -280,5 +281,51 @@ func TestAppendFactRefusesSplitStoreWithoutWriting(t *testing.T) {
 	}
 	if len(entries) > 0 {
 		t.Fatalf("a refused write left %d entries in the split directory", len(entries))
+	}
+}
+
+func TestFindProjectSplits(t *testing.T) {
+	base := t.TempDir()
+	projects := filepath.Join(base, "projects")
+	rootA := filepath.Join(base, "a")
+	rootB := filepath.Join(base, "b")
+	mustMkdir(t, rootA)
+	mustMkdir(t, rootB)
+	record := func(key, root string) {
+		dir := filepath.Join(projects, key)
+		mustMkdir(t, dir)
+		raw := fmt.Sprintf("{\"root\":%q,\"name\":%q,\"slug\":%q}", root, key, key)
+		if err := os.WriteFile(memory.ProjectMetaFile(dir), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("key-a", rootA)
+	record("key-b", rootA)
+	record("key-c", rootB)
+
+	splits, err := memory.FindProjectSplits(projects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(splits) != 1 {
+		t.Fatalf("splits = %+v, want one group", splits)
+	}
+	if splits[0].Root != rootA || len(splits[0].Dirs) != 2 {
+		t.Fatalf("split = %+v, want both key-a and key-b", splits[0])
+	}
+	if filepath.Base(splits[0].Dirs[0]) != "key-a" || filepath.Base(splits[0].Dirs[1]) != "key-b" {
+		t.Fatalf("dirs = %+v", splits[0].Dirs)
+	}
+}
+
+func TestFindProjectSplitsIgnoresAHealthyStore(t *testing.T) {
+	base := t.TempDir()
+	projects := filepath.Join(base, "projects")
+	mustMkdir(t, projects)
+	if splits, err := memory.FindProjectSplits(projects); err != nil || len(splits) != 0 {
+		t.Fatalf("splits = %+v (%v), want none", splits, err)
+	}
+	if splits, err := memory.FindProjectSplits(filepath.Join(base, "absent")); err != nil || len(splits) != 0 {
+		t.Fatalf("absent dir = %+v (%v), want none", splits, err)
 	}
 }

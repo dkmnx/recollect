@@ -1,12 +1,15 @@
 package main
 
-// audit: behavior - version, OpenCode setup, and doctor produce a usable installer surface.
-// audit: regression - the binary served stdio only, so a user had no way to discover or configure it.
+// audit: behavior - version, OpenCode setup, doctor, and the captured-on
+// repair produce a usable installer and maintenance surface.
+// audit: regression - the binary served stdio only, so a user had no way to
+// discover, configure, or repair it, and a split store went unreported.
 // audit: coverage gap - no test drove the CLI subcommands.
 // audit: seam - run with injected directories and an in-process engine probe.
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,5 +147,89 @@ func TestRunDoctor(t *testing.T) {
 	}
 	if !strings.Contains(customOut.String(), "search.backend: sqlite") {
 		t.Fatalf("custom doctor = %q", customOut.String())
+	}
+}
+
+func TestRunRepairPlansThenApplies(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	root := t.TempDir()
+	resolved, err := bindings.Resolve(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(resolved.ProjectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	factPath := filepath.Join(resolved.ProjectDir, "old-fact.md")
+	fact := "---\nname: old-fact\ndescription: old fact\ncapturedOn: 1970-01-01\nmetadata:\n  type: project\n  node_type: memory\n---\n\nbody\n"
+	if err := os.WriteFile(factPath, []byte(fact), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut strings.Builder
+	if code := runRepair([]string{"--root", root}, &out, &errOut); code != 0 {
+		t.Fatalf("dry run exit = %d, stderr = %q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "old-fact: 1970-01-01 ->") || !strings.Contains(out.String(), "would change") {
+		t.Fatalf("dry run = %q", out.String())
+	}
+	if raw, err := os.ReadFile(factPath); err != nil || !strings.Contains(string(raw), "1970-01-01") {
+		t.Fatalf("dry run changed the fact: %q (%v)", raw, err)
+	}
+
+	out.Reset()
+	if code := runRepair([]string{"--root", root, "--apply"}, &out, &errOut); code != 0 {
+		t.Fatalf("apply exit = %d, stderr = %q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "repaired 1 of 1") {
+		t.Fatalf("apply = %q", out.String())
+	}
+	raw, err := os.ReadFile(factPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "1970-01-01") {
+		t.Fatalf("fact still carries the epoch date: %q", raw)
+	}
+
+	out.Reset()
+	if code := runRepair([]string{"--root", root}, &out, &errOut); code != 0 {
+		t.Fatalf("second run exit = %d", code)
+	}
+	if !strings.Contains(out.String(), "no facts need a captured-on repair") {
+		t.Fatalf("second run = %q", out.String())
+	}
+}
+
+func TestRunDoctorReportsSplitRoots(t *testing.T) {
+	local := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", local)
+	userDir := filepath.Join(local, "recollect")
+	root := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"key-a", "key-b"} {
+		dir := filepath.Join(userDir, "projects", key)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		raw := fmt.Sprintf(`{"root":%q,"name":"workspace","slug":"workspace"}`, root)
+		if err := os.WriteFile(filepath.Join(dir, "project.json"), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var out, errOut strings.Builder
+	if code := runDoctor(nil, &out, &errOut); code != 1 {
+		t.Fatalf("exit = %d, want 1 for a split store (stderr %q)", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "split: "+root) {
+		t.Fatalf("doctor output = %q", out.String())
+	}
+	if !strings.Contains(errOut.String(), "more than one store directory") {
+		t.Fatalf("doctor stderr = %q", errOut.String())
 	}
 }

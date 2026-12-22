@@ -103,6 +103,7 @@ var (
 	DigestUsable             = internalmemory.DigestUsable
 	Errorf                   = internalmemory.Errorf
 	FactSlug                 = internalmemory.FactSlug
+	FindProjectSplits        = internalmemory.FindProjectSplits
 	FilterEvolveOps          = internalmemory.FilterEvolveOps
 	FilterPageDrafts         = internalmemory.FilterPageDrafts
 	FormatDigest             = internalmemory.FormatDigest
