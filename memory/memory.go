@@ -55,6 +55,7 @@ const (
 	CodeMissingField           = internalmemory.CodeMissingField
 	CodeOldAmbiguous           = internalmemory.CodeOldAmbiguous
 	CodeOldNotFound            = internalmemory.CodeOldNotFound
+	CodeProjectIdentitySplit   = internalmemory.CodeProjectIdentitySplit
 	CodeReasonRequired         = internalmemory.CodeReasonRequired
 	CodeSecretRejected         = internalmemory.CodeSecretRejected
 	DefaultDigestMaxBytes      = internalmemory.DefaultDigestMaxBytes

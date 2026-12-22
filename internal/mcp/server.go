@@ -606,6 +606,8 @@ func guidance(err error, name string) error {
 		return errors.New("memory is busy; retry the operation")
 	case errors.Is(err, engine.ErrConflict):
 		return errors.New("memory conflict; read the current state and retry")
+	case memory.CodeOf(err) == memory.CodeProjectIdentitySplit:
+		return errors.New("memory store split: this project root already has a store in another directory; merge or remove one of the two project directories, then retry")
 	default:
 		return errors.New("memory operation failed")
 	}

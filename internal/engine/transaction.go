@@ -188,6 +188,11 @@ func (e *Engine) readTarget(scope Scope, rel string) ([]byte, bool, error) {
 }
 
 func (e *Engine) applyIntent(intent intentRecord) error {
+	if intent.Scope == string(ScopeProject) {
+		if err := e.store.ClaimProject(); err != nil {
+			return fmt.Errorf("engine: claim project: %w", err)
+		}
+	}
 	data, exists, err := e.readTarget(Scope(intent.Scope), intent.Path)
 	if err != nil {
 		return err

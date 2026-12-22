@@ -20,8 +20,10 @@ func (s *Store) IndexPath() string { return IndexFile(s.projectDir) }
 // ReadIndex returns the raw MEMORY.md content, or "" when absent.
 func (s *Store) ReadIndex() (string, error) { return readMemoryFile(s.IndexPath()) }
 
-// Ping reports whether the project directory is writable, so capture
+// Ping reports whether the project directory can take a write, so capture
 // parking can distinguish "failed lately" from "cannot ever land a write".
+// It claims the project like any other write, so a split store reports the
+// split instead of a false green.
 func (s *Store) Ping() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -564,9 +566,6 @@ func (s *Store) writeFactFileLocked(fact Fact) error {
 	}
 	rel := fact.RelPath()
 	target := filepath.Join(s.projectDir, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return Errorf(CodeIO, "create %s: %v", filepath.Dir(target), err)
-	}
 	return s.writeLocked(target, FormatFact(fact))
 }
 

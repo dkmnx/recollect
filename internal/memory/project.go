@@ -93,7 +93,9 @@ func ProjectDir(agentDir, root string) string {
 }
 
 // ProjectDirForKey is the memory directory for a workspace key:
-// ProjectKey(root) or an explicit, path-safe workspace id.
+// ProjectKey(root) or an explicit, path-safe workspace id. One root owns one
+// store: a key opened for a root that another directory already records is
+// refused, so a fact can never land in a directory that readers do not open.
 func ProjectDirForKey(agentDir, key string) string {
 	return filepath.Join(MemoryRoot(agentDir), projectsDirName, key)
 }
@@ -133,6 +135,28 @@ func slugify(name string) string {
 		return "project"
 	}
 	return s
+}
+
+// sameProjectRoot reports whether two roots name one workspace on this host.
+// A cleaned path, a resolved symlink, and on case-insensitive filesystems a
+// case difference all still name one workspace.
+func sameProjectRoot(a, b string) bool {
+	a = resolveRoot(a)
+	b = resolveRoot(b)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// resolveRoot cleans a recorded root and follows symlinks when the path still
+// exists, so a directory reached two ways compares as one.
+func resolveRoot(root string) string {
+	root = filepath.Clean(strings.TrimRight(root, `\/`))
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		return resolved
+	}
+	return root
 }
 
 // hash8 is the first 8 hex characters of sha256(root). Windows and macOS

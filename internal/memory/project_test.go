@@ -1,7 +1,14 @@
 package memory_test
 
-// audit: behavior contract preserved from xi; regression cases retained.
-// audit: coverage unchanged; no test-only seam introduced.
+// audit: behavior a project root resolves to exactly one memory directory;
+// a second directory for the same root is refused before any fact or
+// project.json is written.
+// audit: regression a key-scheme change minted a second project directory for
+// one workspace, splitting the store silently.
+// audit: coverage gap no test created two directories claiming one root, and
+// none checked a fact write against a refused directory.
+// audit: seam none; tests drive DetectProjectRoot, ProjectKey, EnsureProject
+// and AppendFact.
 
 import (
 	"github.com/dkmnx/recollect/internal/memory"
@@ -146,5 +153,132 @@ func mustMkdir(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEnsureProjectRejectsSecondDirectoryForOneRoot(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	mustMkdir(t, root)
+	projects := filepath.Join(base, "projects")
+	meta := memory.ProjectMeta{Root: root, Name: "workspace", Slug: "workspace"}
+
+	first := memory.NewStore(memory.Options{
+		UserDir:    t.TempDir(),
+		ProjectDir: filepath.Join(projects, "key-a"),
+		Meta:       meta,
+	})
+	if created, err := first.EnsureProject(meta); err != nil || !created {
+		t.Fatalf("first EnsureProject = %v, %v", created, err)
+	}
+
+	duplicate := filepath.Join(projects, "key-b")
+	second := memory.NewStore(memory.Options{UserDir: t.TempDir(), ProjectDir: duplicate, Meta: meta})
+	if _, err := second.EnsureProject(meta); err == nil {
+		t.Fatal("a second directory for the same root was created silently")
+	} else if code := memory.CodeOf(err); code != memory.CodeProjectIdentitySplit {
+		t.Fatalf("code = %s, want %s (%v)", code, memory.CodeProjectIdentitySplit, err)
+	} else if !strings.Contains(err.Error(), filepath.Join(projects, "key-a")) {
+		t.Fatalf("error does not name the existing store: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(duplicate, "project.json")); !os.IsNotExist(err) {
+		t.Fatalf("guard left a second project.json behind: %v", err)
+	}
+
+	otherRoot := filepath.Join(base, "other")
+	mustMkdir(t, otherRoot)
+	otherMeta := memory.ProjectMeta{Root: otherRoot, Name: "other", Slug: "other"}
+	other := memory.NewStore(memory.Options{
+		UserDir:    t.TempDir(),
+		ProjectDir: filepath.Join(projects, "key-c"),
+		Meta:       otherMeta,
+	})
+	if created, err := other.EnsureProject(otherMeta); err != nil || !created {
+		t.Fatalf("a distinct root was rejected: %v, %v", created, err)
+	}
+}
+
+func TestClaimRejectsDirectoryRecordedForAnotherRoot(t *testing.T) {
+	base := t.TempDir()
+	rootA := filepath.Join(base, "a")
+	rootB := filepath.Join(base, "b")
+	mustMkdir(t, rootA)
+	mustMkdir(t, rootB)
+	projects := filepath.Join(base, "projects")
+	dir := filepath.Join(projects, "key")
+
+	metaA := memory.ProjectMeta{Root: rootA, Name: "a", Slug: "a"}
+	first := memory.NewStore(memory.Options{UserDir: t.TempDir(), ProjectDir: dir, Meta: metaA})
+	if _, err := first.EnsureProject(metaA); err != nil {
+		t.Fatalf("record root A: %v", err)
+	}
+
+	metaB := memory.ProjectMeta{Root: rootB, Name: "b", Slug: "b"}
+	second := memory.NewStore(memory.Options{UserDir: t.TempDir(), ProjectDir: dir, Meta: metaB})
+	_, err := second.AppendFact(memory.Fact{
+		Name: "wrong-root", Description: "wrong root fact", Type: memory.FactTypeProject, Body: "body",
+	})
+	if code := memory.CodeOf(err); code != memory.CodeProjectIdentitySplit {
+		t.Fatalf("code = %s, want %s (%v)", code, memory.CodeProjectIdentitySplit, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "wrong-root.md")); !os.IsNotExist(err) {
+		t.Fatalf("a mismatched root still wrote a fact: %v", err)
+	}
+}
+
+func TestPingReportsProjectIdentitySplit(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	mustMkdir(t, root)
+	projects := filepath.Join(base, "projects")
+	meta := memory.ProjectMeta{Root: root, Name: "workspace", Slug: "workspace"}
+	primary := memory.NewStore(memory.Options{
+		UserDir:    t.TempDir(),
+		ProjectDir: filepath.Join(projects, "key-a"),
+		Meta:       meta,
+	})
+	if _, err := primary.EnsureProject(meta); err != nil {
+		t.Fatalf("primary EnsureProject: %v", err)
+	}
+
+	duplicate := filepath.Join(projects, "key-b")
+	second := memory.NewStore(memory.Options{UserDir: t.TempDir(), ProjectDir: duplicate, Meta: meta})
+	if code := memory.CodeOf(second.Ping()); code != memory.CodeProjectIdentitySplit {
+		t.Fatalf("Ping code = %s, want %s", code, memory.CodeProjectIdentitySplit)
+	}
+	if _, err := os.Stat(filepath.Join(duplicate, "project.json")); !os.IsNotExist(err) {
+		t.Fatalf("Ping created project.json in the split directory: %v", err)
+	}
+}
+
+func TestAppendFactRefusesSplitStoreWithoutWriting(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	mustMkdir(t, root)
+	projects := filepath.Join(base, "projects")
+	meta := memory.ProjectMeta{Root: root, Name: "workspace", Slug: "workspace"}
+	primary := memory.NewStore(memory.Options{
+		UserDir:    t.TempDir(),
+		ProjectDir: filepath.Join(projects, "key-a"),
+		Meta:       meta,
+	})
+	if _, err := primary.EnsureProject(meta); err != nil {
+		t.Fatalf("primary EnsureProject: %v", err)
+	}
+
+	duplicate := filepath.Join(projects, "key-b")
+	second := memory.NewStore(memory.Options{UserDir: t.TempDir(), ProjectDir: duplicate, Meta: meta})
+	_, err := second.AppendFact(memory.Fact{
+		Name: "split", Description: "split fact", Type: memory.FactTypeProject, Body: "body",
+	})
+	if code := memory.CodeOf(err); code != memory.CodeProjectIdentitySplit {
+		t.Fatalf("code = %s, want %s (%v)", code, memory.CodeProjectIdentitySplit, err)
+	}
+	entries, readErr := os.ReadDir(duplicate)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		t.Fatalf("read split directory: %v", readErr)
+	}
+	if len(entries) > 0 {
+		t.Fatalf("a refused write left %d entries in the split directory", len(entries))
 	}
 }
