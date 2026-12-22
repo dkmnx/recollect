@@ -40,15 +40,45 @@ export interface RunBoundary {
   available: boolean;
 }
 
-function toTime(value: unknown): string {
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === "number") return new Date(value).toISOString();
-  if (value && typeof value === "object") {
-    const created = (value as { created?: unknown }).created;
-    if (typeof created === "number" || typeof created === "string") return toTime(created);
+// Keep in sync with observationFloor in internal/memory/observation.go.
+const PLAUSIBLE_TIME_MS = Date.UTC(2000, 0, 1);
+
+// timeMillis converts a host timestamp value to milliseconds, or undefined
+// when the value is absent or unparsable.
+function timeMillis(value: unknown): number | undefined {
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : undefined;
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (typeof value === "string") {
+    const ms = Date.parse(value);
+    return Number.isNaN(ms) ? undefined : ms;
   }
-  if (typeof value === "string") return value;
-  return new Date(0).toISOString();
+  return undefined;
+}
+
+// timeSource unwraps a host timestamp object to its innermost value.
+function timeSource(value: unknown): unknown {
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    const created = (value as { created?: unknown }).created;
+    if (created !== undefined) return timeSource(created);
+  }
+  return value;
+}
+
+// toTime renders a host timestamp as RFC3339. A host that never set the
+// field reports the Unix epoch, which means "unknown": the current clock
+// stands in so no record claims 1970. A real string keeps its own offset, so
+// the calendar date the host observed survives.
+function toTime(value: unknown): string {
+  const source = timeSource(value);
+  const ms = timeMillis(source);
+  if (ms === undefined) {
+    // An unparsable string passes through so the engine rejects the batch
+    // instead of the adapter inventing a date. The host must fix the
+    // timestamp; the pending batch retries until it does.
+    return typeof source === "string" && source.trim() !== "" ? source : new Date().toISOString();
+  }
+  if (ms < PLAUSIBLE_TIME_MS) return new Date().toISOString();
+  return typeof source === "string" ? source : new Date(ms).toISOString();
 }
 
 function extractText(msg: any): string {

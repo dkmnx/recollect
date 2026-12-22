@@ -1,6 +1,6 @@
 // audit: behavior - Normalizes host records, maps compaction and idle boundaries, retries a failed ingest, and resubscribes after failure.
-// audit: regression - Memory context, system text, dropped stream errors, and dead transports must not lose events or spin forever.
-// audit: coverage - Covers normalization, compaction kinds, idle status and history skip, pending-ingest retry before resubscribe, and a dead-client stop; not repeated failures.
+// audit: regression - Memory context, system text, dropped stream errors, and dead transports must not lose events or spin forever; a missing or epoch host timestamp must not become a 1970 claim.
+// audit: coverage - Covers normalization, compaction kinds, idle status and history skip, pending-ingest retry before resubscribe, dead-client stop, and epoch time fallback; not repeated failures.
 // audit: seam - Pure normalization plus a fake Effect stream sit at the host-event to engine-record seam.
 
 import { describe, expect, test } from "bun:test";
@@ -293,5 +293,62 @@ describe("normalizeBoundary", () => {
     expect(boundary.sessionID).toBe("ses-1");
     expect(boundary.generation).toBe("g2");
     expect(boundary.available).toBe(false);
+  });
+});
+
+describe("host time normalization", () => {
+  test("borrows the current clock instead of the Unix epoch", () => {
+    const now = Date.now();
+    const missing = normalizeMessage({ id: "m1", sessionID: "s", role: "user", text: "hi" });
+    expect(Math.abs(Date.parse(missing!.time) - now)).toBeLessThan(60_000);
+
+    const zero = normalizeMessage({ id: "m2", sessionID: "s", role: "user", text: "hi", time: 0 });
+    expect(Math.abs(Date.parse(zero!.time) - now)).toBeLessThan(60_000);
+
+    const epoch = normalizeMessage({
+      id: "m3",
+      sessionID: "s",
+      role: "user",
+      text: "hi",
+      time: "1970-01-01T00:00:00.000Z",
+    });
+    expect(Math.abs(Date.parse(epoch!.time) - now)).toBeLessThan(60_000);
+
+    const boundary = normalizeBoundary({ sessionID: "s" }, true);
+    expect(Math.abs(Date.parse(boundary.time) - now)).toBeLessThan(60_000);
+  });
+
+  test("keeps a real host timestamp", () => {
+    const record = normalizeMessage({
+      id: "m4",
+      sessionID: "s",
+      role: "user",
+      text: "hi",
+      time: { created: Date.parse("2026-12-16T03:04:05Z") },
+    });
+    expect(record!.time).toBe("2026-12-16T03:04:05.000Z");
+  });
+
+  test("keeps the host offset so the calendar date survives", () => {
+    const record = normalizeMessage({
+      id: "m5",
+      sessionID: "s",
+      role: "user",
+      text: "hi",
+      time: "2026-01-01T00:30:00+02:00",
+    });
+    expect(record!.time).toBe("2026-01-01T00:30:00+02:00");
+  });
+
+  test("treats an invalid date as unknown instead of throwing", () => {
+    const now = Date.now();
+    const record = normalizeMessage({
+      id: "m6",
+      sessionID: "s",
+      role: "user",
+      text: "hi",
+      time: new Date("nonsense"),
+    });
+    expect(Math.abs(Date.parse(record!.time) - now)).toBeLessThan(60_000);
   });
 });
