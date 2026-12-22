@@ -23,6 +23,10 @@ func engineFailure(err error) *Error {
 		return invalidParams("fact_not_found")
 	case errors.Is(err, engine.ErrReasonRequired):
 		return invalidParams("reason_required")
+	case memory.CodeOf(err) == memory.CodeProjectIdentitySplit:
+		// Path-free like every storage failure, but distinct so the caller
+		// knows a duplicate directory needs merging, not a retry.
+		return failure(CodeStorage, "project_identity_split")
 	default:
 		return storageFailure(err)
 	}
@@ -39,6 +43,8 @@ func jobsFailure(err error) *Error {
 		return failure(CodeConflict, "cancelled")
 	case errors.Is(err, jobs.ErrNotFound):
 		return invalidParams("job_not_found")
+	case memory.CodeOf(err) == memory.CodeProjectIdentitySplit:
+		return failure(CodeStorage, "project_identity_split")
 	default:
 		return storageFailure(err)
 	}

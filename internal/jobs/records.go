@@ -205,6 +205,22 @@ func isFailedOutcome(outcome string) bool {
 	return strings.Contains(value, "fail") || strings.Contains(value, "error") || strings.Contains(value, "reject")
 }
 
+// observationDate names when the captured conversation happened. The first
+// record with a real timestamp is the best witness, then the boundary. A host
+// that sends the Unix epoch leaves the store clock, so a missing timestamp
+// never lands as a 1970 claim on a fact or a digest.
+func observationDate(boundary time.Time, window []HostRecord, now func() time.Time) time.Time {
+	for _, record := range window {
+		if memory.ValidObservation(record.Time) {
+			return record.Time
+		}
+	}
+	if memory.ValidObservation(boundary) {
+		return boundary
+	}
+	return now()
+}
+
 // collectRevisions extracts one chain entry per successful edit event. The
 // IDs of unsupported successful edits come back so Ingest can record a gap.
 func collectRevisions(records []HostRecord, job Job, now func() time.Time) ([]memory.ChainRevision, []string) {
@@ -237,7 +253,7 @@ func collectRevisions(records []HostRecord, job Job, now func() time.Time) ([]me
 				continue
 			}
 			at := record.Time
-			if at.IsZero() {
+			if !memory.ValidObservation(at) {
 				at = now()
 			}
 			revisions = append(revisions, memory.ChainRevision{

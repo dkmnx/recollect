@@ -11,13 +11,16 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/dkmnx/recollect/internal/bindings"
 	"github.com/dkmnx/recollect/internal/config"
+	"github.com/dkmnx/recollect/internal/engine"
 	"github.com/dkmnx/recollect/internal/jobs"
 	"github.com/dkmnx/recollect/internal/mcp"
+	"github.com/dkmnx/recollect/internal/oslock"
 	"github.com/dkmnx/recollect/internal/rpc"
 	"github.com/dkmnx/recollect/memory"
 )
@@ -159,6 +162,197 @@ func writeOpenCodeConfig(dir, exePath, adapterDir, userDir string) (string, erro
 		return "", err
 	}
 	return path, os.WriteFile(path, append(raw, '\n'), 0o600)
+}
+
+// repairTarget is one store the repair command inspects.
+type repairTarget struct {
+	ProjectDir string
+	Meta       memory.ProjectMeta
+}
+
+// repairTargets resolves either one project from root or every written
+// project store under the user dir. The second result names directories that
+// could not be read, so the caller reports them instead of skipping them.
+func repairTargets(all bool, root, userDir string) ([]repairTarget, []string, string, error) {
+	if !all {
+		resolved, err := bindings.Resolve(root, userDir)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		return []repairTarget{{
+			ProjectDir: resolved.ProjectDir,
+			Meta:       memory.ProjectMetaFor(resolved.ProjectRoot),
+		}}, nil, resolved.UserDir, nil
+	}
+	dir := strings.TrimSpace(userDir)
+	if dir == "" {
+		dir = defaultUserDir()
+	}
+	projects := filepath.Join(dir, "projects")
+	entries, err := os.ReadDir(projects)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, dir, nil
+	}
+	if err != nil {
+		return nil, nil, dir, err
+	}
+	var targets []repairTarget
+	var failures []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		projectDir := filepath.Join(projects, entry.Name())
+		meta, ok, readErr := memory.ReadProjectMetaFile(projectDir)
+		if readErr != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", projectDir, readErr))
+			continue
+		}
+		if !ok {
+			continue
+		}
+		if meta.Root == "" {
+			failures = append(failures, projectDir+": project.json records no root")
+			continue
+		}
+		targets = append(targets, repairTarget{ProjectDir: projectDir, Meta: meta})
+	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i].ProjectDir < targets[j].ProjectDir })
+	sort.Strings(failures)
+	return targets, failures, dir, nil
+}
+
+// repairStore plans one store and applies the plan when asked.
+func repairStore(target repairTarget, userDir string, apply bool) ([]memory.ObservationRepair, int, error) {
+	store := memory.NewStore(memory.Options{
+		ProjectDir:    target.ProjectDir,
+		UserDir:       userDir,
+		Meta:          target.Meta,
+		SkipMigration: true,
+	})
+	plan, err := store.PlanObservationRepairs()
+	if err != nil || !apply || len(plan) == 0 {
+		return plan, 0, err
+	}
+	applied, err := store.ApplyObservationRepairs(plan)
+	return plan, applied, err
+}
+
+func runRepair(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("repair", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	root := fs.String("root", "", "project directory to repair (default: current directory)")
+	userDir := fs.String("user-dir", "", "user dir holding projects (default: host default)")
+	apply := fs.Bool("apply", false, "write the repairs; without it the plan is only listed")
+	all := fs.Bool("all", false, "repair every project store under the user dir")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 || (*all && *root != "") {
+		fmt.Fprintln(stderr, "usage: recollect repair [--root DIR | --all] [--user-dir DIR] [--apply]")
+		return 2
+	}
+	targets, targetFailures, resolvedUserDir, err := repairTargets(*all, *root, *userDir)
+	if err != nil {
+		fmt.Fprintln(stderr, "recollect:", err)
+		return 1
+	}
+	if *all {
+		if len(targets) == 0 && len(targetFailures) == 0 {
+			fmt.Fprintf(stdout, "no project stores under %s\n", filepath.Join(resolvedUserDir, "projects"))
+			return 0
+		}
+		fmt.Fprintf(stdout, "project stores under %s\n", filepath.Join(resolvedUserDir, "projects"))
+	}
+	failures := len(targetFailures)
+	for _, message := range targetFailures {
+		fmt.Fprintf(stderr, "recollect: %s\n", message)
+	}
+
+	planned, applied, repairedStores := 0, 0, 0
+	for _, target := range targets {
+		release := func() {}
+		if *apply {
+			var lockErr error
+			release, lockErr = oslock.Lock(engine.ProjectLockPath(target.ProjectDir), 10*time.Second)
+			if lockErr != nil {
+				fmt.Fprintf(stderr, "recollect: %s: %v\n", target.ProjectDir, lockErr)
+				failures++
+				continue
+			}
+		}
+		plan, appliedCount, repairErr := repairStore(target, resolvedUserDir, *apply)
+		release()
+		if len(plan) > 0 {
+			planned += len(plan)
+			applied += appliedCount
+			if appliedCount > 0 || !*apply {
+				repairedStores++
+			}
+		}
+		if repairErr != nil {
+			fmt.Fprintf(stderr, "recollect: %s: %v\n", target.ProjectDir, repairErr)
+			if !*all && appliedCount > 0 {
+				fmt.Fprintf(stdout, "repaired %d of %d planned facts before the error; originals are under .engine/repair\n", appliedCount, len(plan))
+			}
+			failures++
+			continue
+		}
+		if len(plan) == 0 {
+			if *all {
+				fmt.Fprintf(stdout, "%s: no facts need a captured-on repair\n", target.Meta.Root)
+			}
+			continue
+		}
+		if *all {
+			fmt.Fprintf(stdout, "\n%s\n", target.Meta.Root)
+		}
+		for _, repair := range plan {
+			label := repair.Key
+			if label == "" {
+				label = repair.Path
+			}
+			prefix := ""
+			if *all {
+				prefix = "  "
+			}
+			fmt.Fprintf(stdout, "%s%s: %s -> %s (%s)\n", prefix, label, repair.Old, repair.New, repair.Source)
+		}
+		if *all {
+			if *apply {
+				fmt.Fprintf(stdout, "  repaired %d of %d planned facts\n", appliedCount, len(plan))
+			} else {
+				fmt.Fprintf(stdout, "  %d facts would change\n", len(plan))
+			}
+		}
+	}
+	if !*all {
+		switch {
+		case failures > 0:
+			// The failure line above already explains the store.
+		case planned == 0:
+			fmt.Fprintln(stdout, "no facts need a captured-on repair")
+		case !*apply:
+			fmt.Fprintf(stdout, "%d facts would change; pass --apply to write them\n", planned)
+		default:
+			fmt.Fprintf(stdout, "repaired %d of %d planned facts; originals are under .engine/repair\n", applied, planned)
+		}
+	} else {
+		if *apply {
+			fmt.Fprintf(stdout, "repaired %d facts in %d project stores; originals are under .engine/repair\n", applied, repairedStores)
+		} else {
+			fmt.Fprintf(stdout, "%d facts in %d project stores would change; pass --apply to write them\n", planned, repairedStores)
+		}
+	}
+	if failures == 1 {
+		fmt.Fprintln(stderr, "recollect: 1 project store could not be repaired")
+	} else if failures > 1 {
+		fmt.Fprintf(stderr, "recollect: %d project stores could not be repaired\n", failures)
+	}
+	if failures > 0 {
+		return 1
+	}
+	return 0
 }
 
 func runSetup(args []string, stdout, stderr io.Writer) int {
@@ -389,6 +583,33 @@ func doctor(userDir string, out io.Writer) error {
 	for _, line := range cfg.Summary(os.Getenv) {
 		fmt.Fprintf(out, "  %s\n", line)
 	}
+	splits, unreadable, err := memory.FindProjectSplits(filepath.Join(userDir, "projects"))
+	if err != nil {
+		return err
+	}
+	for _, dir := range unreadable {
+		fmt.Fprintf(out, "unreadable project.json: %s\n", dir)
+	}
+	for _, split := range splits {
+		fmt.Fprintf(out, "split: %s\n", split.Root)
+		for _, dir := range split.Dirs {
+			fmt.Fprintf(out, "  %s\n", dir)
+		}
+	}
+	switch len(unreadable) {
+	case 0:
+	case 1:
+		return errors.New("1 project directory has an unreadable project.json")
+	default:
+		return fmt.Errorf("%d project directories have an unreadable project.json", len(unreadable))
+	}
+	switch len(splits) {
+	case 0:
+	case 1:
+		return errors.New("1 project root has more than one store directory")
+	default:
+		return fmt.Errorf("%d project roots have more than one store directory", len(splits))
+	}
 	return nil
 }
 
@@ -399,7 +620,8 @@ With no command, recollect serves the JSON-RPC engine on stdin and stdout.
 
 Commands:
   version              print the engine version
-  doctor               run an in-process engine probe
+  doctor               run an in-process engine probe and check for split roots
+  repair               re-date facts whose captured-on came from an unset clock
   resolve              print the canonical project and user roots
   mcp                  serve the Model Context Protocol on stdin and stdout
   setup opencode       print or write the OpenCode plugin entry
@@ -410,6 +632,12 @@ MCP flags:
 
 Doctor flags:
   --user-dir DIR       read config.json from DIR (default: host default)
+
+Repair flags:
+  --root DIR           project directory (default: current directory)
+  --all                repair every project store under the user dir
+  --user-dir DIR       user dir holding projects (default: host default)
+  --apply              write the repairs; without it the plan is only listed
 
 Resolve flags:
   --root DIR           project directory to resolve (default: current directory)

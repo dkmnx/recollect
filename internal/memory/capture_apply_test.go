@@ -3,7 +3,8 @@ package memory_test
 // audit: behavior capture apply preserves unknown fact types instead of
 // relabeling them to project; the five-type vocabulary and all actions hold.
 // audit: regression a writer-side NormalizeFactType collapsing "fact" or
-// "environment" to project silently changes the type of an existing fact.
+// "environment" to project silently changes the type of an existing fact,
+// and an epoch host timestamp must not become a 1970-01-01 observation date.
 // audit: coverage gap the original cases asserted legacy-to-project mapping,
 // so no test saw an unknown type survive parse and apply.
 // audit: seam none; tests drive ParseCaptureResult and ApplyCaptureOp.
@@ -46,6 +47,24 @@ func TestApplyCaptureOpStampsObservedDate(t *testing.T) {
 	}
 	if fact, _ := store.ReadFact("undated"); fact.CapturedOn != "2026-09-23" {
 		t.Fatalf("capturedOn = %q, want the store clock date", fact.CapturedOn)
+	}
+}
+
+func TestApplyCaptureOpRejectsEpochObservation(t *testing.T) {
+	store, _, _ := newTestStore(t, memory.Limits{})
+	op := memory.CaptureOp{Action: "add", Key: "epoch-dated", Summary: "epoch dated fact", Content: "epoch content"}
+	if err := memory.ApplyCaptureOp(store, op, "sess", time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if fact, _ := store.ReadFact("epoch-dated"); fact.CapturedOn != "2026-09-23" {
+		t.Fatalf("capturedOn = %q, want the store clock date for an epoch timestamp", fact.CapturedOn)
+	}
+	old := memory.CaptureOp{Action: "add", Key: "pre-2000", Summary: "pre-2000 fact", Content: "old content"}
+	if err := memory.ApplyCaptureOp(store, old, "sess", time.Date(1999, 6, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if fact, _ := store.ReadFact("pre-2000"); fact.CapturedOn != "2026-09-23" {
+		t.Fatalf("capturedOn = %q, want the store clock date before the observation floor", fact.CapturedOn)
 	}
 }
 

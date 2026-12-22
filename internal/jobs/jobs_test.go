@@ -6,7 +6,8 @@ package jobs
 // retries park at the attempt cap, compaction captures before the transcript
 // shrinks, and idle creates no work.
 // audit: regression covers lease and input-hash gating, unknown fact types,
-// edit dedupe, fallback digests, retry cooldowns, and consolidation floors.
+// edit dedupe, fallback digests, retry cooldowns, consolidation floors, and
+// epoch host timestamps leaking into captured dates.
 // audit: coverage gap E2E Queue API over a real memory.Store and on-disk state.
 // audit: seam none; tests drive Open, Ingest, Next, Complete, Fail, Recover,
 // Status and Run through a scripted host Generator without production hooks.
@@ -954,5 +955,104 @@ func TestHelperLeaseWorker(t *testing.T) {
 	}
 	if job != nil {
 		fmt.Println(job.ID)
+	}
+}
+
+func TestEpochHostTimeCannotBecomeCapturedDate(t *testing.T) {
+	q, store, _, _ := newTestQueue(t, nil)
+	q.SetHarness("opencode")
+	epoch := time.Unix(0, 0).UTC()
+	records := []HostRecord{
+		{
+			ID: "m1", SessionID: "ses-1", Generation: "g1", Role: "user",
+			Text: "We use make check to build this project.", Time: epoch,
+		},
+		{
+			ID: "m2", SessionID: "ses-1", Generation: "g1", Role: "assistant",
+			Text: "Applied edit.", Time: epoch,
+			ToolCalls: []ToolCall{{
+				ID: "edit-1", Name: "edit", Class: "workspace_mutation", Outcome: "success",
+				EditEvidence: json.RawMessage(`{"path":"main.go","oldString":"v1","newString":"v2"}`),
+			}},
+		},
+	}
+	if _, _, err := q.Ingest(records, []RunBoundary{{
+		SessionID: "ses-1", Generation: "g1", Kind: "complete", Time: epoch, Available: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []Kind{KindFact, KindDigest, KindRevision} {
+		job := requireOne(t, q, kind)
+		_, input, ok, err := q.readPair(job.ID)
+		if err != nil || !ok {
+			t.Fatalf("read %s input: ok=%v err=%v", kind, ok, err)
+		}
+		if got := input.CapturedOn.Format(time.DateOnly); got != "2026-11-18" {
+			t.Fatalf("%s capturedOn = %s, want the store clock date", kind, got)
+		}
+	}
+
+	revision := requireOne(t, q, KindRevision)
+	if err := q.Complete(revision.ID, "", ""); err != nil {
+		t.Fatalf("complete revision: %v", err)
+	}
+	revisions, err := store.ChainRevisions("main.go", -1)
+	if err != nil || len(revisions) != 1 {
+		t.Fatalf("chain revisions = %d (%v), want 1", len(revisions), err)
+	}
+	if got := revisions[0].At.UTC().Format(time.DateOnly); got != "2026-11-18" {
+		t.Fatalf("revision at = %s, want the store clock date", got)
+	}
+}
+
+func TestEarliestValidRecordTimeWinsOverEpochSiblings(t *testing.T) {
+	q, _, _, _ := newTestQueue(t, nil)
+	q.SetHarness("opencode")
+	records := []HostRecord{
+		{
+			ID: "m1", SessionID: "ses-1", Generation: "g1", Role: "user",
+			Text: "We use make check to build this project.", Time: time.Unix(0, 0).UTC(),
+		},
+		{
+			ID: "m2", SessionID: "ses-1", Generation: "g1", Role: "assistant",
+			Text: "Understood.", Time: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC),
+		},
+	}
+	if _, _, err := q.Ingest(records, []RunBoundary{{
+		SessionID: "ses-1", Generation: "g1", Kind: "complete",
+		Time: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC), Available: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	job := requireOne(t, q, KindFact)
+	_, input, ok, err := q.readPair(job.ID)
+	if err != nil || !ok {
+		t.Fatalf("read fact input: ok=%v err=%v", ok, err)
+	}
+	if got := input.CapturedOn.Format(time.DateOnly); got != "2026-12-02" {
+		t.Fatalf("capturedOn = %s, want the first valid record date", got)
+	}
+}
+
+func TestRealBoundaryWinsOverEpochRecordTime(t *testing.T) {
+	q, _, _, _ := newTestQueue(t, nil)
+	q.SetHarness("opencode")
+	observed := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	records := []HostRecord{{
+		ID: "m1", SessionID: "ses-1", Generation: "g1", Role: "user",
+		Text: "We use make check to build this project.", Time: time.Unix(0, 0).UTC(),
+	}}
+	if _, _, err := q.Ingest(records, []RunBoundary{{
+		SessionID: "ses-1", Generation: "g1", Kind: "complete", Time: observed, Available: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	job := requireOne(t, q, KindFact)
+	_, input, ok, err := q.readPair(job.ID)
+	if err != nil || !ok {
+		t.Fatalf("read fact input: ok=%v err=%v", ok, err)
+	}
+	if got := input.CapturedOn.Format(time.DateOnly); got != "2026-12-01" {
+		t.Fatalf("capturedOn = %s, want the boundary date", got)
 	}
 }

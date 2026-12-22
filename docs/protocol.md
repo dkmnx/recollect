@@ -36,9 +36,12 @@ on stdin and stdout when you run it with no command.
 - `-32006`: storage failure.
 
 Mapped domain errors use stable messages such as `fact_not_found`,
-`read_required`, `revision_conflict`, and `storage_failure`. The protocol does
-not expose host paths or raw error text. `status.get` reports the latest error
-message as `lastErrorCode`; it is a string, not a number.
+`read_required`, `revision_conflict`, and `storage_failure`. A project
+identity split reports `-32006` with the message `project_identity_split`:
+two directories claim one project root, and the caller must merge or remove
+one before retrying. Retrying changes nothing. The protocol does not expose
+host paths or raw error text. `status.get` reports the latest error message as
+`lastErrorCode`; it is a string, not a number.
 
 ## Methods
 

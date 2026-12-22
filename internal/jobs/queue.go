@@ -325,11 +325,7 @@ func (q *Queue) Ingest(records []HostRecord, boundaries []RunBoundary) (int, int
 			firstBoundary := boundary
 			trigger = &firstBoundary
 		}
-		capturedOn := boundary.Time
-		if len(window) > 0 && !window[0].Time.IsZero() {
-			capturedOn = window[0].Time
-		}
-		firstRecord := capturedOn
+		firstRecord := observationDate(boundary.Time, window, q.now)
 
 		filtered := filterRecords(window)
 		if len(window) > 0 && len(filtered) == 0 {

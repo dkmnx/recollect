@@ -21,6 +21,11 @@ func (e *Engine) factRel(name string) (string, error) {
 }
 
 func (e *Engine) commit(scope Scope, id, op, name, rel, before string, content []byte, result receiptRecord) error {
+	if scopeOrProject(scope) == ScopeProject {
+		if err := e.store.ClaimProject(); err != nil {
+			return err
+		}
+	}
 	after := ""
 	if content != nil {
 		after = string(hashRevision(rel, content))

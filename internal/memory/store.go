@@ -27,6 +27,9 @@ type Options struct {
 	SearchBackend string
 	Embedder      EmbeddingProvider
 	ReadOnly      bool
+	// SkipMigration leaves a legacy tree untouched during construction, for
+	// maintenance commands that must not convert a store as a side effect.
+	SkipMigration bool
 }
 
 // Store owns every read and write of the memory files. Writers serialize on
@@ -46,6 +49,8 @@ type Store struct {
 	searchIndex   *searchIndex
 	searchCache   map[string]searchFact // Guarded by mu.
 	mu            sync.Mutex
+	// claimed is set once this store knows project.json exists. Guarded by mu.
+	claimed bool
 	// migrateErr records a failed legacy migration; the legacy files stay
 	// intact (copy-first), and /memory status surfaces the failure.
 	migrateErr error
@@ -72,7 +77,7 @@ func NewStore(opts Options) *Store {
 		searchBackend: opts.SearchBackend,
 		embedder:      opts.Embedder,
 	}
-	if !opts.ReadOnly {
+	if !opts.ReadOnly && !opts.SkipMigration {
 		if _, err := store.MigrateLegacyIfPresent(); err != nil {
 			store.migrateErr = err
 		}
@@ -200,24 +205,27 @@ func (s *Store) EnsureProject(meta ProjectMeta) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.meta = meta
-	return s.ensureProjectLocked()
+	s.claimed = false
+	created, err := s.ensureProjectLocked()
+	if err == nil {
+		s.claimed = true
+	}
+	return created, err
+}
+
+// ClaimProject records the project identity before a writer outside this
+// store lands a file, and refuses a second directory for a root that another
+// directory already records. It is idempotent.
+func (s *Store) ClaimProject() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.claimProjectLocked()
 }
 
 // ReadProjectMeta returns the recorded project identity; exists is false
 // when the project has never been written to.
 func (s *Store) ReadProjectMeta() (ProjectMeta, bool, error) {
-	data, err := os.ReadFile(ProjectMetaFile(s.projectDir))
-	if errors.Is(err, os.ErrNotExist) {
-		return ProjectMeta{}, false, nil
-	}
-	if err != nil {
-		return ProjectMeta{}, false, Errorf(CodeIO, "read project.json: %v", err)
-	}
-	var meta ProjectMeta
-	if err := json.Unmarshal(data, &meta); err != nil {
-		return ProjectMeta{}, false, Errorf(CodeIO, "parse project.json: %v", err)
-	}
-	return meta, true, nil
+	return ReadProjectMetaFile(s.projectDir)
 }
 
 // snapshotMainLocked copies the current index file; no-op when today's
@@ -242,30 +250,119 @@ func (s *Store) snapshotMainLocked() (string, bool, error) {
 // ensureProjectLocked writes project.json once.
 func (s *Store) ensureProjectLocked() (bool, error) {
 	path := ProjectMetaFile(s.projectDir)
-	if _, err := os.Lstat(path); err == nil {
+	data, err := os.ReadFile(path)
+	if err == nil {
+		// A directory that records another root would file this root's
+		// facts under an identity its readers never open.
+		var recorded ProjectMeta
+		if json.Unmarshal(data, &recorded) == nil && recorded.Root != "" && s.meta.Root != "" && !sameProjectRoot(recorded.Root, s.meta.Root) {
+			return false, Errorf(CodeProjectIdentitySplit, "directory %s records project root %s, not %s; refusing to write", s.projectDir, recorded.Root, s.meta.Root)
+		}
 		return false, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+	}
+	if !errors.Is(err, os.ErrNotExist) {
 		return false, Errorf(CodeIO, "stat project.json: %v", err)
 	}
 	if s.meta.Root == "" {
 		return false, Errorf(CodeIO, "project root is unknown for %s", s.projectDir)
 	}
+	if taken := projectDirClaimingRoot(s.projectDir, s.meta.Root); taken != "" {
+		return false, Errorf(CodeProjectIdentitySplit, "project root %s already has a store at %s; refusing a second one at %s", s.meta.Root, taken, s.projectDir)
+	}
 	meta := s.meta
 	if meta.CreatedAt.IsZero() {
 		meta.CreatedAt = s.now()
 	}
-	data, err := json.MarshalIndent(meta, "", "  ")
+	data, err = json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return false, Errorf(CodeIO, "encode project.json: %v", err)
 	}
-	if err := s.writeLocked(path, string(data)+"\n"); err != nil {
+	if err := s.writeFileLocked(path, string(data)+"\n"); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-// writeLocked writes through a same-directory temp file and rename.
+// projectDirClaimingRoot returns the sibling directory that already records
+// root, or "" when none does. Two keys for one root split the store: a fact
+// saved under one key is invisible under the other, and the split outlives
+// the key change that caused it.
+// shortcut: the check is not atomic across processes, so two processes that
+// mint different keys for one root at the same moment can both pass; upgrade
+// to a projects-level lock if that race shows up in the wild.
+func projectDirClaimingRoot(projectDir, root string) string {
+	parent := filepath.Dir(projectDir)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == filepath.Base(projectDir) {
+			continue
+		}
+		path := ProjectMetaFile(filepath.Join(parent, entry.Name()))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var meta ProjectMeta
+		if json.Unmarshal(data, &meta) != nil || meta.Root == "" {
+			continue
+		}
+		if sameProjectRoot(meta.Root, root) {
+			return filepath.Dir(path)
+		}
+	}
+	return ""
+}
+
+// writeLocked writes one file in the memory tree. A write into the project
+// directory claims the project first, so a refused identity split leaves no
+// files behind; a write elsewhere, such as user.md, does not claim it.
 func (s *Store) writeLocked(path, content string) error {
+	if withinDir(s.projectDir, path) {
+		if err := s.claimProjectLocked(); err != nil {
+			return err
+		}
+	}
+	return s.writeFileLocked(path, content)
+}
+
+// claimProjectLocked records the project identity before the first project
+// write. A store without a root has no identity to compare, so the guard is
+// a no-op there. Callers hold the lock.
+func (s *Store) claimProjectLocked() error {
+	if s.claimed || s.meta.Root == "" {
+		return nil
+	}
+	if _, err := s.ensureProjectLocked(); err != nil {
+		return err
+	}
+	s.claimed = true
+	return nil
+}
+
+// withinDir reports whether path is dir itself or inside it. Paths are
+// compared as absolutes, and an unresolvable pair counts as inside so the
+// identity guard fails closed rather than switching off.
+func withinDir(dir, path string) bool {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return true
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return true
+	}
+	rel, err := filepath.Rel(absDir, absPath)
+	if err != nil {
+		return true
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// writeFileLocked writes through a same-directory temp file and rename.
+func (s *Store) writeFileLocked(path, content string) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Errorf(CodeIO, "create %s: %v", dir, err)

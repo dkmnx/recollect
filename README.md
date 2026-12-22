@@ -130,6 +130,7 @@ The binary serves JSON-RPC on stdin and stdout. It also has setup commands:
 ```sh
 recollect version
 recollect doctor
+recollect repair
 recollect mcp
 recollect setup opencode
 ```
@@ -137,6 +138,14 @@ recollect setup opencode
 `setup opencode` prints the plugin entry for the OpenCode host. Add `--write`
 to merge it into the global `opencode.json`. `recollect mcp` serves the Model
 Context Protocol over stdio.
+
+`recollect repair` lists the facts whose captured-on date came from an unset
+host clock and re-dates them from the journal, or from the file time when the
+journal has no entry. Add `--all` to walk every project store under the user
+dir. It writes nothing until you pass `--apply`, and it copies each original
+and an undo list under the project's `.engine/repair` state. `recollect doctor`
+also reports any project root that has more than one store directory, and exits
+non-zero when it finds one.
 
 ## Usage
 

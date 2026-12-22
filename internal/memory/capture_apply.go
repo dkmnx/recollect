@@ -17,7 +17,7 @@ const CaptureOverflowTopic = "capture-overflow"
 // failure. originSession stamps the fact's provenance when the capture
 // knows the session id. capturedOn is the window's observation date: new
 // facts record when the conversation happened, not when the capture ran;
-// zero falls back to the store clock.
+// zero or an unset host clock falls back to the store clock.
 func ApplyCaptureOp(s *Store, op CaptureOp, originSession string, capturedOn time.Time) error {
 	op.Type = NormalizeFactType(op.Type)
 	switch op.Action {
@@ -53,7 +53,7 @@ func ApplyCaptureOp(s *Store, op CaptureOp, originSession string, capturedOn tim
 			fact.Scene = existing.Scene
 		}
 	}
-	if !capturedOn.IsZero() {
+	if ValidObservation(capturedOn) {
 		fact.CapturedOn = capturedOn.Format(time.DateOnly)
 	}
 	_, err := s.UpsertFact(fact)

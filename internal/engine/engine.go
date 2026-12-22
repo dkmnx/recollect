@@ -36,9 +36,13 @@ const (
 
 // Config binds an engine to one project store and one user store.
 type Config struct {
-	Store       *memory.Store
-	ProjectDir  string
-	UserDir     string
+	Store      *memory.Store
+	ProjectDir string
+	UserDir    string
+	// Root is the canonical project root recorded in project.json when the
+	// engine builds its own store. Without it that store has no identity, so
+	// the duplicate-directory guard cannot run.
+	Root        string
 	LockTimeout time.Duration
 }
 
@@ -117,9 +121,14 @@ func Open(cfg Config) *Engine {
 		cfg.UserDir = filepath.Dir(cfg.Store.UserPath())
 	}
 	if cfg.Store == nil {
+		var meta memory.ProjectMeta
+		if cfg.Root != "" {
+			meta = memory.ProjectMetaFor(cfg.Root)
+		}
 		cfg.Store = memory.NewStore(memory.Options{
 			ProjectDir: cfg.ProjectDir,
 			UserDir:    cfg.UserDir,
+			Meta:       meta,
 		})
 	}
 	if cfg.LockTimeout <= 0 {
@@ -142,8 +151,17 @@ func (e *Engine) scopeDir(scope Scope) string {
 	return e.projectDir
 }
 
+// ProjectLockPath is the advisory lock file the engine holds for project
+// writes. Maintenance commands that write beside the engine take it too.
+func ProjectLockPath(projectDir string) string {
+	return filepath.Join(projectDir, ".engine", "locks", "project.lock")
+}
+
 func (e *Engine) lockPath(scope Scope) string {
 	scope = scopeOrProject(scope)
+	if scope == ScopeProject {
+		return ProjectLockPath(e.projectDir)
+	}
 	return filepath.Join(e.scopeDir(scope), ".engine", "locks", string(scope)+".lock")
 }
 

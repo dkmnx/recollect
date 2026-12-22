@@ -3,9 +3,12 @@ package memory
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -93,7 +96,9 @@ func ProjectDir(agentDir, root string) string {
 }
 
 // ProjectDirForKey is the memory directory for a workspace key:
-// ProjectKey(root) or an explicit, path-safe workspace id.
+// ProjectKey(root) or an explicit, path-safe workspace id. One root owns one
+// store: a key opened for a root that another directory already records is
+// refused, so a fact can never land in a directory that readers do not open.
 func ProjectDirForKey(agentDir, key string) string {
 	return filepath.Join(MemoryRoot(agentDir), projectsDirName, key)
 }
@@ -135,6 +140,35 @@ func slugify(name string) string {
 	return s
 }
 
+// sameProjectRoot reports whether two roots name one workspace on this host.
+func sameProjectRoot(a, b string) bool { return projectRootKey(a) == projectRootKey(b) }
+
+// projectRootKey normalizes a root for identity comparisons. A cleaned path,
+// a resolved symlink, and on case-insensitive filesystems a case difference
+// all still name one workspace.
+func projectRootKey(root string) string {
+	key := resolveRoot(root)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		key = strings.ToLower(key)
+	}
+	return key
+}
+
+// resolveRoot cleans a recorded root and follows symlinks when the path still
+// exists, so a directory reached two ways compares as one.
+func resolveRoot(root string) string {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return ""
+	}
+	// Clean strips trailing separators but keeps a filesystem root intact.
+	root = filepath.Clean(root)
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		return resolved
+	}
+	return root
+}
+
 // hash8 is the first 8 hex characters of sha256(root). Windows and macOS
 // fold case before hashing so a case-varied path cannot mint a second key on
 // a case-insensitive filesystem.
@@ -145,4 +179,75 @@ func hash8(root string) string {
 	}
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])[:8]
+}
+
+// ProjectSplit groups store directories that record one project root.
+type ProjectSplit struct {
+	Root string
+	Dirs []string
+}
+
+// FindProjectSplits scans a projects directory for store directories that
+// record the same root. A healthy store yields no group larger than one. The
+// second result names directories whose project.json cannot be read, so a
+// caller can report a health problem instead of hiding it.
+func FindProjectSplits(projectsDir string) ([]ProjectSplit, []string, error) {
+	entries, err := os.ReadDir(projectsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, Errorf(CodeIO, "read projects dir: %v", err)
+	}
+	var unreadable []string
+	groups := map[string]*ProjectSplit{}
+	var keys []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(projectsDir, entry.Name())
+		meta, ok, err := ReadProjectMetaFile(dir)
+		if err != nil {
+			unreadable = append(unreadable, dir)
+			continue
+		}
+		if !ok || meta.Root == "" {
+			continue
+		}
+		key := projectRootKey(meta.Root)
+		if groups[key] == nil {
+			groups[key] = &ProjectSplit{Root: meta.Root}
+			keys = append(keys, key)
+		}
+		groups[key].Dirs = append(groups[key].Dirs, dir)
+	}
+	var splits []ProjectSplit
+	for _, key := range keys {
+		group := groups[key]
+		if len(group.Dirs) < 2 {
+			continue
+		}
+		sort.Strings(group.Dirs)
+		splits = append(splits, *group)
+	}
+	sort.Slice(splits, func(i, j int) bool { return splits[i].Root < splits[j].Root })
+	return splits, unreadable, nil
+}
+
+// ReadProjectMetaFile returns the identity recorded in one project
+// directory. exists is false when the directory was never written to.
+func ReadProjectMetaFile(projectDir string) (ProjectMeta, bool, error) {
+	data, err := os.ReadFile(ProjectMetaFile(projectDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return ProjectMeta{}, false, nil
+	}
+	if err != nil {
+		return ProjectMeta{}, false, Errorf(CodeIO, "read project.json: %v", err)
+	}
+	var meta ProjectMeta
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return ProjectMeta{}, false, Errorf(CodeIO, "parse project.json: %v", err)
+	}
+	return meta, true, nil
 }

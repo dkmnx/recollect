@@ -25,15 +25,16 @@ type (
 	ProjectMeta     = internalmemory.ProjectMeta
 	Store           = internalmemory.Store
 
-	CaptureResult   = internalmemory.CaptureResult
-	DigestRetention = internalmemory.DigestRetention
-	JournalEntry    = internalmemory.JournalEntry
-	LinksField      = internalmemory.LinksField
-	ManifestEntry   = internalmemory.ManifestEntry
-	MigrateResult   = internalmemory.MigrateResult
-	PageDraft       = internalmemory.PageDraft
-	PageDraftResult = internalmemory.PageDraftResult
-	PageSpec        = internalmemory.PageSpec
+	CaptureResult     = internalmemory.CaptureResult
+	DigestRetention   = internalmemory.DigestRetention
+	JournalEntry      = internalmemory.JournalEntry
+	LinksField        = internalmemory.LinksField
+	ManifestEntry     = internalmemory.ManifestEntry
+	ObservationRepair = internalmemory.ObservationRepair
+	MigrateResult     = internalmemory.MigrateResult
+	PageDraft         = internalmemory.PageDraft
+	PageDraftResult   = internalmemory.PageDraftResult
+	PageSpec          = internalmemory.PageSpec
 
 	ScoredFactForTest = internalmemory.ScoredFactForTest
 )
@@ -55,6 +56,7 @@ const (
 	CodeMissingField           = internalmemory.CodeMissingField
 	CodeOldAmbiguous           = internalmemory.CodeOldAmbiguous
 	CodeOldNotFound            = internalmemory.CodeOldNotFound
+	CodeProjectIdentitySplit   = internalmemory.CodeProjectIdentitySplit
 	CodeReasonRequired         = internalmemory.CodeReasonRequired
 	CodeSecretRejected         = internalmemory.CodeSecretRejected
 	DefaultDigestMaxBytes      = internalmemory.DefaultDigestMaxBytes
@@ -102,6 +104,7 @@ var (
 	DigestUsable             = internalmemory.DigestUsable
 	Errorf                   = internalmemory.Errorf
 	FactSlug                 = internalmemory.FactSlug
+	FindProjectSplits        = internalmemory.FindProjectSplits
 	FilterEvolveOps          = internalmemory.FilterEvolveOps
 	FilterPageDrafts         = internalmemory.FilterPageDrafts
 	FormatDigest             = internalmemory.FormatDigest
@@ -147,6 +150,7 @@ var (
 	ParseFact           = internalmemory.ParseFact
 	ParsePage           = internalmemory.ParsePage
 	ProjectMetaFile     = internalmemory.ProjectMetaFile
+	ReadProjectMetaFile = internalmemory.ReadProjectMetaFile
 	RenderIndex         = internalmemory.RenderIndex
 	RenderManifest      = internalmemory.RenderManifest
 	RetainDigests       = internalmemory.RetainDigests
