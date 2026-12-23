@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.5.0] - 2026-12-23
+
+### Added
+
+- `recollect upgrade` replaces the installed binary with a published GitHub
+  release after verifying the archive against `checksums.txt`. `--check`
+  reports whether a newer release exists, `--version TAG` installs a specific
+  release, and `--force` reinstalls the same release or replaces an unknown
+  build. Unix uses an atomic rename; Windows moves the running binary aside
+  and restores it if the install fails.
+
 ## [v0.4.0] - 2026-12-23
 
 ### Added
@@ -164,3 +175,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.2.1]: https://github.com/dkmnx/recollect/compare/v0.2.0...v0.2.1
 [v0.3.0]: https://github.com/dkmnx/recollect/compare/v0.2.1...v0.3.0
 [v0.4.0]: https://github.com/dkmnx/recollect/compare/v0.3.0...v0.4.0
+[v0.5.0]: https://github.com/dkmnx/recollect/compare/v0.4.0...v0.5.0
