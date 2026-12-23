@@ -43,10 +43,12 @@ Features:
 ## Network access
 
 Recollect sends no telemetry, analytics, or usage metrics, and it checks no
-update server. The only outbound requests go to endpoints you configure:
-`embedding.baseURL` for embeddings, and `generation.http.baseURL` for jobs
-whose generation mode is `http`. Generation can also run a local command in
-place of an HTTP endpoint. Both adapters talk to the local binary over stdio.
+update server at startup. Its only outbound requests go to endpoints you
+configure: `embedding.baseURL` for embeddings, and `generation.http.baseURL`
+for jobs whose generation mode is `http`, or to the GitHub releases API and
+download endpoints when you run `recollect upgrade`. Generation can also run a
+local command in place of an HTTP endpoint. Both adapters talk to the local
+binary over stdio.
 
 ## Packages
 
@@ -125,7 +127,7 @@ The scripts install to `~/.local/bin` or
 choose another directory, and set `RECOLLECT_INSTALL_DIR` to change the POSIX
 default.
 
-The binary serves JSON-RPC on stdin and stdout. It also has setup commands:
+The binary serves JSON-RPC on stdin and stdout. It also has these commands:
 
 ```sh
 recollect version
@@ -133,6 +135,7 @@ recollect doctor
 recollect repair
 recollect mcp
 recollect setup opencode
+recollect upgrade
 ```
 
 `setup opencode` prints the plugin entry for the OpenCode host. Add `--write`
@@ -146,6 +149,21 @@ dir. It writes nothing until you pass `--apply`, and it copies each original
 and an undo list under the project's `.engine/repair` state. `recollect doctor`
 also reports any project root that has more than one store directory, and exits
 non-zero when it finds one.
+
+### Upgrade an installed binary
+
+```sh
+recollect upgrade --check
+recollect upgrade
+recollect upgrade --version vX.Y.Z
+```
+
+`--check` reports the latest release, or the `--version` target, without
+writing anything. `upgrade` replaces the running binary with the latest
+release after it verifies the download against `checksums.txt`. Pass
+`--version TAG` to install a specific release. `--force` reinstalls the current
+version, replaces a development build, or moves to the latest release when the
+current version is newer.
 
 ## Usage
 
