@@ -1,5 +1,5 @@
 // Command recollect serves the Recollect engine over stdio and exposes
-// small setup commands for the OpenCode adapter.
+// setup, maintenance, and upgrade commands.
 package main
 
 import (
@@ -35,6 +35,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runMCP(args[1:], stdout, stderr)
 	case "setup":
 		return runSetup(args[1:], stdout, stderr)
+	case "upgrade":
+		return runUpgrade(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0

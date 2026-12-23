@@ -22,6 +22,7 @@ import (
 	"github.com/dkmnx/recollect/internal/mcp"
 	"github.com/dkmnx/recollect/internal/oslock"
 	"github.com/dkmnx/recollect/internal/rpc"
+	"github.com/dkmnx/recollect/internal/upgrade"
 	"github.com/dkmnx/recollect/memory"
 )
 
@@ -355,6 +356,92 @@ func runRepair(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+const upgradeUsage = "usage: recollect upgrade [--check] [--version TAG] [--force]"
+
+func runUpgrade(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {}
+	check := fs.Bool("check", false, "report whether a newer release is available")
+	versionFlag := fs.String("version", "", "release tag to install (default: latest)")
+	force := fs.Bool("force", false, "reinstall the current version, replace an unknown build, or downgrade to the latest release")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(stdout, upgradeUsage)
+			return 0
+		}
+		fmt.Fprintln(stderr, upgradeUsage)
+		return 2
+	}
+	if fs.NArg() != 0 || (*check && *force) {
+		fmt.Fprintln(stderr, upgradeUsage)
+		return 2
+	}
+	pinned := ""
+	explicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "version" {
+			explicit = true
+		}
+	})
+	if explicit {
+		if strings.TrimSpace(*versionFlag) == "" {
+			fmt.Fprintln(stderr, upgradeUsage)
+			return 2
+		}
+		if _, err := upgrade.ParseTag(*versionFlag); err != nil {
+			fmt.Fprintf(stderr, "recollect: %v\n", err)
+			fmt.Fprintln(stderr, upgradeUsage)
+			return 2
+		}
+		pinned = *versionFlag
+	}
+	result, err := upgrade.Run(upgrade.Options{
+		CurrentVersion: buildVersion(),
+		GOOS:           runtime.GOOS,
+		GOARCH:         runtime.GOARCH,
+		BaseURL:        os.Getenv("RECOLLECT_BASE_URL"),
+		Check:          *check,
+		Version:        pinned,
+		Force:          *force,
+	})
+	if err != nil {
+		fmt.Fprintln(stderr, "recollect:", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, upgradeMessage(result))
+	return 0
+}
+
+func upgradeMessage(result upgrade.Result) string {
+	switch result.Outcome {
+	case upgrade.UpToDate:
+		return fmt.Sprintf("recollect %s is up to date", result.Current)
+	case upgrade.Upgraded:
+		return fmt.Sprintf("upgraded recollect %s -> %s (%s)", result.Current, result.Target, result.Path)
+	case upgrade.Downgraded:
+		return fmt.Sprintf("downgraded recollect %s -> %s (%s)", result.Current, result.Target, result.Path)
+	case upgrade.Reinstalled:
+		return fmt.Sprintf("reinstalled recollect %s (%s)", result.Current, result.Path)
+	case upgrade.Replaced:
+		return fmt.Sprintf("replaced recollect %s with %s (%s)", result.Current, result.Target, result.Path)
+	case upgrade.CheckNewer:
+		return fmt.Sprintf("recollect %s is available (running %s)", result.Target, result.Current)
+	case upgrade.CheckUpToDate:
+		return fmt.Sprintf("recollect %s is up to date (latest %s)", result.Current, result.Target)
+	case upgrade.CheckUnknownLatest:
+		return fmt.Sprintf("recollect %s; latest release is %s", result.Current, result.Target)
+	case upgrade.CheckPinnedDiffers:
+		return fmt.Sprintf("target %s differs from running %s", result.Target, result.Current)
+	case upgrade.CheckPinnedMatch:
+		return fmt.Sprintf("recollect %s matches target %s", result.Current, result.Target)
+	case upgrade.CheckPinnedUnknown:
+		return fmt.Sprintf("recollect %s; target %s", result.Current, result.Target)
+	default:
+		return fmt.Sprintf("recollect %s", result.Current)
+	}
+}
+
 func runSetup(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "opencode" {
 		fmt.Fprintln(stderr, "usage: recollect setup opencode [--write] [--adapter DIR]")
@@ -625,6 +712,7 @@ Commands:
   resolve              print the canonical project and user roots
   mcp                  serve the Model Context Protocol on stdin and stdout
   setup opencode       print or write the OpenCode plugin entry
+  upgrade              replace the binary with a published release
 
 MCP flags:
   --project DIR        project directory (default: current directory)
@@ -646,5 +734,11 @@ Resolve flags:
 Setup flags:
   --write              merge into the global OpenCode config
   --adapter DIR        path to adapters/opencode
+
+Upgrade flags:
+  --check              report whether a newer release is available
+  --version TAG        release tag to install (default: latest)
+  --force              reinstall the current version, replace an unknown build,
+                       or downgrade to the latest release
 `)
 }

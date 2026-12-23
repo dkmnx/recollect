@@ -397,3 +397,61 @@ func TestRunRepairAllReportsFailedStoresAndContinues(t *testing.T) {
 		t.Fatalf("healthy store was not repaired: %q", raw)
 	}
 }
+
+// audit: behavior - upgrade rejects malformed flags and tags with exit 2 before any network use.
+// audit: regression - an empty or whitespace --version would have been treated as omitted.
+// audit: coverage gap - the upgrade command had no flag validation or usage entry.
+// audit: seam - run with the real flag set and an unroutable base URL.
+func TestRunUpgradeRejectsInvalidUsage(t *testing.T) {
+	t.Setenv("RECOLLECT_BASE_URL", "http://127.0.0.1:1")
+	cases := [][]string{
+		{"upgrade", "--bogus"},
+		{"upgrade", "extra"},
+		{"upgrade", "--version", "not-a-version"},
+		{"upgrade", "--version", "v1.2"},
+		{"upgrade", "--version", ""},
+		{"upgrade", "--version", "   "},
+		{"upgrade", "--check", "--force"},
+	}
+	for _, args := range cases {
+		var out, errOut strings.Builder
+		if code := run(args, &out, &errOut); code != 2 {
+			t.Fatalf("%v exit = %d, want 2 (stderr %q)", args, code, errOut.String())
+		}
+		if !strings.Contains(errOut.String(), "usage: recollect upgrade") {
+			t.Fatalf("%v stderr = %q", args, errOut.String())
+		}
+		if out.String() != "" {
+			t.Fatalf("%v printed to stdout: %q", args, out.String())
+		}
+	}
+}
+
+// audit: behavior - usage lists the upgrade command and its flags.
+// audit: regression - users would have no way to discover the command.
+// audit: coverage gap - usage was not asserted after adding a subcommand.
+// audit: seam - the usage writer.
+func TestUsageMentionsUpgrade(t *testing.T) {
+	var out strings.Builder
+	usage(&out)
+	text := out.String()
+	for _, want := range []string{"upgrade", "--check", "--version TAG", "--force"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("usage does not mention %q:\n%s", want, text)
+		}
+	}
+}
+
+// audit: behavior - upgrade help prints the usage line and exits 0.
+// audit: regression - -h would be reported as an invalid flag with exit 2.
+// audit: coverage gap - the help path was not tested.
+// audit: seam - run with the real flag set.
+func TestRunUpgradeHelp(t *testing.T) {
+	var out, errOut strings.Builder
+	if code := run([]string{"upgrade", "-h"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "usage: recollect upgrade") {
+		t.Fatalf("stdout = %q", out.String())
+	}
+}
